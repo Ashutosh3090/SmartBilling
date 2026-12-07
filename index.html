@@ -2539,7 +2539,7 @@
                     <div class="input-group" style="margin-bottom: 15px;"><label>व्यापाऱ्याचे नाव:</label><input
                             type="text" id="merJamaNameOut" list="merchantList" placeholder="नाव निवडा..."></div>
                     <div class="input-group" style="margin-bottom: 15px;"><label>जमा रक्कम (₹):</label><input
-                            type="number" id="merJamaAmountOut" placeholder="0"
+                            type="number" inputmode="decimal" id="merJamaAmountOut" placeholder="0"
                             style="font-size: 18px; font-weight: bold; color: var(--success);"></div>
                     <div class="input-group" style="margin-bottom: 20px;"><label>टीप (Hint):</label><input type="text"
                             id="merJamaHintOut" placeholder="उदा. रोख, PhonePe"></div><button
@@ -2857,7 +2857,7 @@
                 <h3 style="color: var(--bag-color);">📜 Bag Bill</h3>
                 <div class="section-box">
                     <div class="input-group" style="margin-bottom: 15px;"><label>Name:</label><input type="text"
-                            id="bagBillName" list="bagBillPersonList"></div>
+                            id="bagBillName" list="bagBillPersonList"><datalist id="bagBillPersonList"></datalist></div>
                     <div class="input-row">
                         <div class="input-group"><label>From:</label><input type="date" id="bagStartDate"></div>
                         <div class="input-group"><label>To:</label><input type="date" id="bagEndDate"></div>
@@ -3197,8 +3197,17 @@
         }
         document.addEventListener("DOMContentLoaded", () => {
             if (sessionStorage.getItem("isLoggedIn") === "true") { currentUserRole = sessionStorage.getItem("userRole") || "staff"; unlockApp(); }
-            let today = new Date().toISOString().slice(0, 10); document.getElementById("dateInput").value = today; document.getElementById("reportMonthPicker").value = new Date().toISOString().slice(0, 7);
-            let savedKey = localStorage.getItem("geminiApiKey"); if (savedKey) document.getElementById("geminiApiKey").value = savedKey;
+            let now = new Date();
+            let today = now.toISOString().slice(0, 10);
+            let currMonth = now.toISOString().slice(0, 7);
+            document.getElementById("dateInput").value = today;
+            document.getElementById("reportMonthPicker").value = currMonth;
+            if (document.getElementById("reportMonth") && !document.getElementById("reportMonth").value) document.getElementById("reportMonth").value = currMonth;
+            if (document.getElementById("billMainStartDate") && !document.getElementById("billMainStartDate").value) document.getElementById("billMainStartDate").value = currMonth + "-01";
+            if (document.getElementById("billMainEndDate") && !document.getElementById("billMainEndDate").value) document.getElementById("billMainEndDate").value = today;
+            let savedKey = localStorage.getItem("geminiApiKey");
+            let apiKeyEl = document.getElementById("geminiApiKey");
+            if (savedKey && apiKeyEl) apiKeyEl.value = savedKey;
             if (document.getElementById("farmerListMonth")) document.getElementById("farmerListMonth").value = "";
             if (typeof refreshBillSuggestions === 'function') refreshBillSuggestions();
         });
@@ -3280,10 +3289,95 @@
         }
         function safeArray(obj) { if (!obj) return []; return (Array.isArray(obj) ? obj : Object.values(obj)).filter(Boolean); }
 
-        // --- 🌟 OFFLINE SYNC MANAGER 🌟 ---
+        // --- 🌟 OFFLINE SYNC MANAGER (iOS 5MB Quota Proof + IndexedDB + Memory Fallback) 🌟 ---
+        const BULKY_CACHE_KEYS = ['local_cropData', 'local_merchantData', 'local_bagData', 'local_otherFarmersData', 'local_notesData'];
+        const ALL_SYNC_PATHS = ['cropData', 'merchantData', 'bagData', 'notesData', 'farmers', 'merchants', 'bagPersons', 'hiddenFarmers', 'otherFarmersData'];
+        const inMemoryDirtyPaths = new Set();
+        const serverLoadedPaths = new Set();
+
+        function safeLocalGet(key) {
+            try { return localStorage.getItem(key); } catch (e) { return null; }
+        }
+        function safeLocalRemove(key) {
+            try { localStorage.removeItem(key); } catch (e) { }
+        }
+        function safeLocalSet(key, strVal) {
+            try {
+                localStorage.setItem(key, strVal);
+                return true;
+            } catch (e) {
+                // iPhone Safari/Chrome 5MB QuotaExceededError: free bulky caches so small keys & flags always fit
+                try {
+                    BULKY_CACHE_KEYS.forEach(bk => { if (bk !== key) localStorage.removeItem(bk); });
+                    if (!BULKY_CACHE_KEYS.includes(key)) {
+                        localStorage.setItem(key, strVal);
+                        return true;
+                    }
+                } catch (e2) { }
+                return false;
+            }
+        }
+
+        // IndexedDB large-cache helper (hundreds of MB capacity on iPhone Safari/Chrome)
+        let idbPromise = null;
+        function getSyncIDB() {
+            if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+            if (idbPromise) return idbPromise;
+            idbPromise = new Promise(resolve => {
+                try {
+                    const req = indexedDB.open('SmartBillingSyncDB', 1);
+                    req.onupgradeneeded = () => {
+                        const db = req.result;
+                        if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+                    };
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = () => resolve(null);
+                } catch (e) { resolve(null); }
+            });
+            return idbPromise;
+        }
+        function idbPut(key, val) {
+            getSyncIDB().then(db => {
+                if (!db) return;
+                try {
+                    const tx = db.transaction('kv', 'readwrite');
+                    tx.objectStore('kv').put(val, key);
+                } catch (e) { }
+            });
+        }
+        function idbDel(key) {
+            getSyncIDB().then(db => {
+                if (!db) return;
+                try {
+                    const tx = db.transaction('kv', 'readwrite');
+                    tx.objectStore('kv').delete(key);
+                } catch (e) { }
+            });
+        }
+        function idbGetAll() {
+            return getSyncIDB().then(db => {
+                if (!db) return {};
+                return new Promise(resolve => {
+                    try {
+                        const tx = db.transaction('kv', 'readonly');
+                        const store = tx.objectStore('kv');
+                        const result = {};
+                        const req = store.openCursor();
+                        req.onsuccess = ev => {
+                            const cursor = ev.target.result;
+                            if (cursor) { result[cursor.key] = cursor.value; cursor.continue(); }
+                            else resolve(result);
+                        };
+                        req.onerror = () => resolve({});
+                    } catch (e) { resolve({}); }
+                });
+            });
+        }
+
         function loadLocalBackup(path, fallback) {
-            let raw = localStorage.getItem('local_' + path);
-            return raw ? JSON.parse(raw) : fallback;
+            let raw = safeLocalGet('local_' + path);
+            if (!raw) return fallback;
+            try { return JSON.parse(raw); } catch (e) { return fallback; }
         }
 
         let farmers = loadLocalBackup('farmers', defaultFarmersList);
@@ -3295,26 +3389,97 @@
         let bagDB = sanitizeData(loadLocalBackup('bagData', []));
         let otherFarmersDB = sanitizeData(loadLocalBackup('otherFarmersData', []));
 
-        // सुरुवातीलाच सर्व नोंदी 0 व 5 च्या पटीत स्थानिक कॅशमध्ये सुरक्षित करा
-        localStorage.setItem('local_cropData', JSON.stringify(cropDataDB));
-        localStorage.setItem('local_merchantData', JSON.stringify(merchantDB));
-        localStorage.setItem('local_bagData', JSON.stringify(bagDB));
-        localStorage.setItem('local_otherFarmersData', JSON.stringify(otherFarmersDB));
+        // Seed initial dirty flags from localStorage in case offline changes were saved earlier
+        ALL_SYNC_PATHS.forEach(p => {
+            if (safeLocalGet('dirty_' + p) === 'true') inMemoryDirtyPaths.add(p);
+        });
 
+        // Hydrate from IndexedDB asynchronously (handles cases where iPhone localStorage exceeded 5MB)
+        idbGetAll().then(kv => {
+            if (!kv || typeof kv !== 'object') return;
+            let hydratedAny = false;
+            ALL_SYNC_PATHS.forEach(p => {
+                if (kv['dirty_' + p] === true) inMemoryDirtyPaths.add(p);
+            });
+            const applyIfNeeded = (path, setter, sanitizeIt) => {
+                const val = kv['local_' + path];
+                if (val && (!serverLoadedPaths.has(path) || inMemoryDirtyPaths.has(path))) {
+                    setter(sanitizeIt ? sanitizeData(val) : safeArray(val));
+                    hydratedAny = true;
+                }
+            };
+            if (!safeLocalGet('local_cropData')) applyIfNeeded('cropData', v => { cropDataDB = v; }, true);
+            if (!safeLocalGet('local_merchantData')) applyIfNeeded('merchantData', v => { merchantDB = v; }, true);
+            if (!safeLocalGet('local_bagData')) applyIfNeeded('bagData', v => { bagDB = v; }, true);
+            if (!safeLocalGet('local_otherFarmersData')) applyIfNeeded('otherFarmersData', v => { otherFarmersDB = v; }, true);
+            if (kv['dirty_farmers'] === true) applyIfNeeded('farmers', v => { farmers = v; }, false);
+            if (kv['dirty_merchants'] === true) applyIfNeeded('merchants', v => { merchants = v; }, false);
+            if (kv['dirty_hiddenFarmers'] === true) applyIfNeeded('hiddenFarmers', v => { hiddenFarmers = v; }, false);
+            if (kv['dirty_bagPersons'] === true) applyIfNeeded('bagPersons', v => { bagPersons = v; }, false);
+            if (hydratedAny) {
+                if (typeof loadFarmerList === 'function') loadFarmerList();
+                if (typeof loadMerchantList === 'function') loadMerchantList();
+                if (typeof loadBagPersonList === 'function') loadBagPersonList();
+                if (typeof updateDashboard === 'function') updateDashboard();
+            }
+            if (inMemoryDirtyPaths.size > 0) triggerSync();
+        });
+
+        function saveCacheData(path, data) {
+            idbPut('local_' + path, data);
+            if (BULKY_CACHE_KEYS.includes('local_' + path)) {
+                // Only keep bulky cache in localStorage if it fits easily without choking quota
+                try {
+                    const str = JSON.stringify(data);
+                    if (str.length < 900000) safeLocalSet('local_' + path, str);
+                    else safeLocalRemove('local_' + path);
+                } catch (e) { }
+            } else {
+                try { safeLocalSet('local_' + path, JSON.stringify(data)); } catch (e) { }
+            }
+        }
+
+        function getLiveMemoryData(p) {
+            if (p === 'cropData') return cropDataDB;
+            if (p === 'merchantData') return merchantDB;
+            if (p === 'bagData') return bagDB;
+            if (p === 'otherFarmersData') return otherFarmersDB;
+            if (p === 'farmers') return farmers;
+            if (p === 'merchants') return merchants;
+            if (p === 'bagPersons') return bagPersons;
+            if (p === 'hiddenFarmers') return hiddenFarmers;
+            return null;
+        }
 
         let isSyncing = false;
+        let syncStartedAt = 0;
+        let dirtyVersion = {};
+        let syncDebounceTimer = null;
+        let lastUploadedJson = {};
         const originalRef = database.ref.bind(database);
+
+        function scheduleTriggerSync() {
+            clearTimeout(syncDebounceTimer);
+            syncDebounceTimer = setTimeout(triggerSync, 150);
+        }
+
+        function isPathDirty(path) {
+            return inMemoryDirtyPaths.has(path) || safeLocalGet('dirty_' + path) === 'true';
+        }
 
         database.ref = function (path) {
             const r = originalRef(path);
 
-            // 1. Override .set() to save locally and queue sync
+            // 1. Override .set() to save locally (IndexedDB + memory + safe localStorage) and queue sync
             const originalSet = r.set.bind(r);
             r.set = function (data) {
-                localStorage.setItem('local_' + path, JSON.stringify(data));
-                localStorage.setItem('dirty_' + path, 'true');
+                dirtyVersion[path] = (dirtyVersion[path] || 0) + 1;
+                inMemoryDirtyPaths.add(path);
+                idbPut('dirty_' + path, true);
+                safeLocalSet('dirty_' + path, 'true');
+                saveCacheData(path, data);
                 updateSyncUI();
-                triggerSync();
+                scheduleTriggerSync();
                 return Promise.resolve(); // Fast local resolve
             };
 
@@ -3322,13 +3487,25 @@
             const originalOn = r.on.bind(r);
             r.on = function (eventType, callback) {
                 if (eventType === 'value') {
-                    let raw = localStorage.getItem('local_' + path);
-                    if (raw) { try { let parsed = JSON.parse(raw); if (parsed) { callback({ exists: () => true, val: () => parsed }); } } catch (e) { } }
+                    let hasLocalCache = false;
+                    let raw = safeLocalGet('local_' + path);
+                    if (raw) { try { let parsed = JSON.parse(raw); if (parsed) { hasLocalCache = true; callback({ exists: () => true, val: () => parsed }); } } catch (e) { } }
                     return originalOn('value', (snapshot) => {
-                        if (localStorage.getItem('dirty_' + path) === 'true') {
+                        serverLoadedPaths.add(path);
+                        if (isPathDirty(path)) {
                             console.log(`[Offline Sync] Ignored server update for ${path} due to pending local changes.`);
                             return;
                         }
+                        if (hasLocalCache && lastUploadedJson[path]) {
+                            try {
+                                if (JSON.stringify(snapshot.val()) === lastUploadedJson[path]) {
+                                    lastUploadedJson[path] = null;
+                                    return;
+                                }
+                            } catch (e) { }
+                        }
+                        hasLocalCache = true;
+                        lastUploadedJson[path] = null;
                         callback(snapshot);
                     });
                 }
@@ -3339,21 +3516,47 @@
         };
 
         function triggerSync() {
+            // Auto-recover if a previous mobile/iOS background network call got stuck > 15s
+            if (isSyncing && Date.now() - syncStartedAt > 15000) {
+                isSyncing = false;
+            }
             if (!navigator.onLine || isSyncing) { updateSyncUI(); return; }
 
-            let paths = ['cropData', 'merchantData', 'bagData', 'notesData', 'farmers', 'merchants', 'bagPersons', 'hiddenFarmers', 'otherFarmersData'];
-            let dirtyPaths = paths.filter(p => localStorage.getItem('dirty_' + p) === 'true');
+            let dirtyPaths = ALL_SYNC_PATHS.filter(p => isPathDirty(p));
 
             if (dirtyPaths.length === 0) { updateSyncUI(); return; }
 
             isSyncing = true;
+            syncStartedAt = Date.now();
             updateSyncUI();
 
+            let needsFollowupSync = false;
             let promises = dirtyPaths.map(p => {
-                let localData = JSON.parse(localStorage.getItem('local_' + p));
+                const verAtStart = dirtyVersion[p] || 0;
+                let localData = getLiveMemoryData(p);
+                let rawStr = "";
+                if (localData === null || localData === undefined) {
+                    rawStr = safeLocalGet('local_' + p);
+                    try { localData = rawStr ? JSON.parse(rawStr) : null; } catch (e) { localData = null; }
+                } else {
+                    try { rawStr = JSON.stringify(localData); } catch (e) { rawStr = ""; }
+                }
+                if (localData === null || localData === undefined) {
+                    inMemoryDirtyPaths.delete(p);
+                    safeLocalRemove('dirty_' + p);
+                    idbDel('dirty_' + p);
+                    return Promise.resolve();
+                }
                 // Use original reference to bypass the overridden .set()
                 return originalRef(p).set(localData).then(() => {
-                    localStorage.removeItem('dirty_' + p);
+                    if ((dirtyVersion[p] || 0) === verAtStart) {
+                        lastUploadedJson[p] = rawStr;
+                        inMemoryDirtyPaths.delete(p);
+                        safeLocalRemove('dirty_' + p);
+                        idbDel('dirty_' + p);
+                    } else {
+                        needsFollowupSync = true;
+                    }
                 }).catch(err => {
                     console.error("[Offline Sync] Failed to sync", p, err);
                 });
@@ -3362,19 +3565,20 @@
             Promise.all(promises).then(() => {
                 isSyncing = false;
                 updateSyncUI();
+                if (needsFollowupSync) scheduleTriggerSync();
             });
         }
 
         setInterval(triggerSync, 5000);
         window.addEventListener('online', triggerSync);
         window.addEventListener('offline', updateSyncUI);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) triggerSync(); });
 
         function updateSyncUI() {
             let el = document.getElementById("syncStatus");
             if (!el) return;
 
-            let paths = ['cropData', 'merchantData', 'bagData', 'notesData', 'farmers', 'merchants', 'bagPersons', 'hiddenFarmers', 'otherFarmersData'];
-            let dirtyCount = paths.filter(p => localStorage.getItem('dirty_' + p) === 'true').length;
+            let dirtyCount = ALL_SYNC_PATHS.filter(p => isPathDirty(p)).length;
 
             if (isSyncing) {
                 el.innerHTML = `🔄 Syncing`;
@@ -3468,11 +3672,11 @@
             return Array.from(s).sort((a, b) => (parseFarmerNum(a) || 99999) - (parseFarmerNum(b) || 99999));
         }
 
-        database.ref('farmers').on('value', s => { if (!s.exists()) { database.ref('farmers').set(defaultFarmersList); } else { farmers = safeArray(s.val()); localStorage.setItem('local_farmers', JSON.stringify(farmers)); } loadFarmerList(); if (document.getElementById("listModal").classList.contains("show")) generateFarmerStatus(); });
+        database.ref('farmers').on('value', s => { if (!s.exists()) { database.ref('farmers').set(defaultFarmersList); } else { farmers = safeArray(s.val()); saveCacheData('farmers', farmers); } loadFarmerList(); if (document.getElementById("listModal").classList.contains("show")) generateFarmerStatus(); });
         database.ref('hiddenFarmers').on('value', s => {
             if (s.exists() && s.val() !== null) {
                 hiddenFarmers = safeArray(s.val());
-                localStorage.setItem('local_hiddenFarmers', JSON.stringify(hiddenFarmers));
+                saveCacheData('hiddenFarmers', hiddenFarmers);
             } else {
                 let localH = loadLocalBackup('hiddenFarmers', []);
                 if (localH && localH.length > 0) {
@@ -3480,7 +3684,7 @@
                     database.ref('hiddenFarmers').set(localH);
                 } else {
                     hiddenFarmers = [];
-                    localStorage.setItem('local_hiddenFarmers', JSON.stringify([]));
+                    saveCacheData('hiddenFarmers', []);
                 }
             }
             loadFarmerList();
@@ -3488,13 +3692,13 @@
             if (document.getElementById("hiddenFarmersModal") && document.getElementById("hiddenFarmersModal").classList.contains("show")) renderHiddenFarmers();
             if (document.getElementById("bulkEntryModal") && document.getElementById("bulkEntryModal").classList.contains("show")) renderBulkEntryList();
         });
-        database.ref('merchants').on('value', s => { if (!s.exists()) { database.ref('merchants').set(["Traders A"]); } else { merchants = safeArray(s.val()); localStorage.setItem('local_merchants', JSON.stringify(merchants)); } loadMerchantList(); if (document.getElementById("merchantListModal").classList.contains("show")) renderMerList(); });
-        database.ref('bagPersons').on('value', s => { if (!s.exists()) { database.ref('bagPersons').set([]); } else { bagPersons = safeArray(s.val()); localStorage.setItem('local_bagPersons', JSON.stringify(bagPersons)); } loadBagPersonList(); if (document.getElementById("bagPersonListModal").classList.contains("show")) renderBagPersonList(); });
+        database.ref('merchants').on('value', s => { if (!s.exists()) { database.ref('merchants').set(["Traders A"]); } else { merchants = safeArray(s.val()); saveCacheData('merchants', merchants); } loadMerchantList(); if (document.getElementById("merchantListModal").classList.contains("show")) renderMerList(); });
+        database.ref('bagPersons').on('value', s => { if (!s.exists()) { database.ref('bagPersons').set([]); } else { bagPersons = safeArray(s.val()); saveCacheData('bagPersons', bagPersons); } loadBagPersonList(); if (document.getElementById("bagPersonListModal").classList.contains("show")) renderBagPersonList(); });
         database.ref('cropData').on('value', s => {
             let raw = s.val();
             let sanitized = sanitizeData(raw);
             cropDataDB = sanitized;
-            localStorage.setItem('local_cropData', JSON.stringify(cropDataDB));
+            saveCacheData('cropData', cropDataDB);
             let rawArr = Array.isArray(raw) ? raw : (raw ? Object.values(raw) : []);
             let needsUpdate = false;
             if (rawArr.length === sanitized.length) {
@@ -3516,7 +3720,7 @@
             let raw = s.val();
             let sanitized = sanitizeData(raw);
             merchantDB = sanitized;
-            localStorage.setItem('local_merchantData', JSON.stringify(merchantDB));
+            saveCacheData('merchantData', merchantDB);
             let rawArr = Array.isArray(raw) ? raw : (raw ? Object.values(raw) : []);
             let needsUpdate = false;
             if (rawArr.length === sanitized.length) {
@@ -3546,7 +3750,7 @@
             let raw = s.val();
             let sanitized = sanitizeData(raw);
             bagDB = sanitized;
-            localStorage.setItem('local_bagData', JSON.stringify(bagDB));
+            saveCacheData('bagData', bagDB);
             let rawArr = Array.isArray(raw) ? raw : (raw ? Object.values(raw) : []);
             let needsUpdate = false;
             if (rawArr.length === sanitized.length) {
@@ -3568,7 +3772,7 @@
                 let raw = s.val();
                 let sanitized = sanitizeData(raw);
                 otherFarmersDB = sanitized;
-                localStorage.setItem('local_otherFarmersData', JSON.stringify(otherFarmersDB));
+                saveCacheData('otherFarmersData', otherFarmersDB);
                 let rawArr = Array.isArray(raw) ? raw : Object.values(raw);
                 let needsUpdate = false;
                 if (rawArr.length === sanitized.length) {
@@ -3589,7 +3793,7 @@
                     database.ref('otherFarmersData').set(localO);
                 } else {
                     otherFarmersDB = [];
-                    localStorage.setItem('local_otherFarmersData', JSON.stringify([]));
+                    saveCacheData('otherFarmersData', []);
                 }
             }
             if (typeof updateOtherFBadge === 'function') updateOtherFBadge();
@@ -3653,7 +3857,7 @@
             }
             if (typeof calcMerLiveTotal === 'function') calcMerLiveTotal();
         }
-        function onOcrDateChange() { let d = val("ocrDateInput"); let r = getRateForDate(d); if (r) { document.getElementById("ocrCommonRate").value = r; updateOcrTotals(); } }
+        function onOcrDateChange() { let d = val("ocrDateInput"); let r = getRateForDate(d); let el = document.getElementById("ocrCommonRate"); if (r && el) { el.value = r; if (typeof updateOcrTotals === 'function') updateOcrTotals(); } }
 
         function openBulkEntryModal() {
             openModal('bulkEntryModal');
@@ -4557,16 +4761,34 @@
         }
 
         function checkRateDiscrepancies() {
-            let data = getData().filter(e => e && e.type === 'crop');
+            let allData = getData();
+            let dateRateCounts = {};
+            let cropEntries = [];
+            for (let i = 0; i < allData.length; i++) {
+                let e = allData[i];
+                if (!e || e.type !== 'crop') continue;
+                cropEntries.push(e);
+                if (!dateRateCounts[e.date]) dateRateCounts[e.date] = {};
+                dateRateCounts[e.date][e.rate] = (dateRateCounts[e.date][e.rate] || 0) + 1;
+            }
+            let commonRates = {};
+            for (let d in dateRateCounts) {
+                let counts = dateRateCounts[d];
+                let maxC = 0, bestR = 0;
+                for (let r in counts) {
+                    if (counts[r] > maxC) { maxC = counts[r]; bestR = Number(r); }
+                }
+                commonRates[d] = bestR;
+            }
             let discrepancies = [];
-            let cacheCommonRate = {};
-
-            data.forEach(e => {
-                if (!cacheCommonRate[e.date]) { cacheCommonRate[e.date] = getCommonRateForDate(e.date); }
-                let cR = cacheCommonRate[e.date];
-                if (cR > 0 && e.rate !== cR && !e.isRateOk) { discrepancies.push({ ...e, commonRate: cR }); }
-            });
-            discrepancies.sort((a, b) => new Date(b.date) - new Date(a.date));
+            for (let i = 0; i < cropEntries.length; i++) {
+                let e = cropEntries[i];
+                let cR = commonRates[e.date] || 0;
+                if (cR > 0 && Number(e.rate) !== cR && !e.isRateOk) {
+                    discrepancies.push({ ...e, commonRate: cR });
+                }
+            }
+            discrepancies.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
             return discrepancies;
         }
 
@@ -4992,6 +5214,13 @@
             let search = (val("merHubTradersSearch") || "").toLowerCase().trim();
             let data = getMerchantDB() || [];
             let traders = getMergedMerchants();
+            let balByName = {};
+            for (let i = 0; i < data.length; i++) {
+                let e = data[i];
+                if (!e || !e.name) continue;
+                if (e.type === 'payment') balByName[e.name] = (balByName[e.name] || 0) - (Number(e.amount) || 0);
+                else balByName[e.name] = (balByName[e.name] || 0) + (Number(e.total) || 0);
+            }
             let html = "";
             let grandDueTotal = 0;
 
@@ -4999,14 +5228,7 @@
                 if (!m) return;
                 if (search && !m.toLowerCase().includes(search) && !marathiToEnglish(m).toLowerCase().includes(search)) return;
 
-                let bal = 0;
-                data.forEach(e => {
-                    if (e && e.name === m) {
-                        if (e.type === 'payment') bal -= (Number(e.amount) || 0);
-                        else bal += (Number(e.total) || 0);
-                    }
-                });
-
+                let bal = balByName[m] || 0;
                 if (bal > 0) grandDueTotal += bal;
 
                 let badgeClass = bal > 0 ? "badge-red" : "badge-green";
@@ -5145,18 +5367,30 @@
 
         function initMerJama() { document.getElementById("merJamaDateOut").value = val("dateInput") || new Date().toISOString().slice(0, 10); }
 
+        let isSavingMerJama = false;
         function saveMerJamaOutside() {
-            let d = val("merJamaDateOut"); let n = val("merJamaNameOut").trim(); let amt = parseFloat(val("merJamaAmountOut")); let h = val("merJamaHintOut");
+            if (isSavingMerJama) return;
+            let d = val("merJamaDateOut"); let n = val("merJamaNameOut").trim();
+            if (n.includes(' | ')) n = n.split(' | ')[0].trim();
+            let amt = parseFloat(val("merJamaAmountOut")); let h = val("merJamaHintOut");
             if (!d || !n || !amt) { alert("माहिती भरा!"); return; }
-            let mArr = safeArray(merchants); if (!mArr.includes(n)) { mArr.push(n); database.ref('merchants').set(mArr); }
-            let data = getMerchantDB();
-            data.push({ id: Date.now(), date: d, name: n, type: 'payment', amount: amt, hint: h });
-            saveMerchantDB(data);
-            document.getElementById("merJamaAmountOut").value = ""; document.getElementById("merJamaHintOut").value = "";
-            closeModal('merJamaModal'); alert("✅ जमा रक्कम सेव्ह झाली!");
-            renderMerHubLiveStats();
-            renderMerHubTradersList();
-            if (document.getElementById("merchantListModal").classList.contains("show")) renderMerList();
+            isSavingMerJama = true;
+            try {
+                let mArr = safeArray(merchants); if (!mArr.includes(n)) { mArr.push(n); database.ref('merchants').set(mArr); }
+                let data = getMerchantDB();
+                data.push({ id: Date.now(), date: d, name: n, type: 'payment', amount: amt, hint: h });
+                saveMerchantDB(data);
+                document.getElementById("merJamaAmountOut").value = ""; document.getElementById("merJamaHintOut").value = "";
+                closeModal('merJamaModal');
+                if (document.getElementById("merchantHubModal") && document.getElementById("merchantHubModal").classList.contains("show")) {
+                    renderMerHubLiveStats();
+                    renderMerHubTradersList();
+                }
+                if (document.getElementById("merchantListModal") && document.getElementById("merchantListModal").classList.contains("show")) renderMerList();
+                alert("✅ जमा रक्कम सेव्ह झाली!");
+            } finally {
+                setTimeout(() => { isSavingMerJama = false; }, 350);
+            }
         }
 
         let isMerListMode = false;
@@ -5256,19 +5490,33 @@
 
         function toggleBillDateMode() { let mode = document.querySelector('input[name="billDateMode"]:checked').value; if (mode === 'month') { document.getElementById("monthlyBillDiv").style.display = 'block'; document.getElementById("customBillDiv").style.display = 'none'; } else { document.getElementById("monthlyBillDiv").style.display = 'none'; document.getElementById("customBillDiv").style.display = 'flex'; } }
 
+        function ensureBillDefaultDates() {
+            let now = new Date();
+            let currMonth = now.toISOString().slice(0, 7);
+            let today = now.toISOString().slice(0, 10);
+            let rm = document.getElementById("reportMonth");
+            if (rm && !rm.value) rm.value = currMonth;
+            let sd = document.getElementById("billMainStartDate");
+            if (sd && !sd.value) sd.value = currMonth + "-01";
+            let ed = document.getElementById("billMainEndDate");
+            if (ed && !ed.value) ed.value = today;
+        }
         function initFarmerBill() {
+            ensureBillDefaultDates();
             document.getElementById("searchName").value = "";
             document.getElementById("billType").value = 'FARMER';
             document.getElementById("billTitle").innerText = "📜 Farmer Bill";
             refreshBillSuggestions();
         }
         function initMerBill() {
+            ensureBillDefaultDates();
             document.getElementById("searchName").value = "";
             document.getElementById("billType").value = 'MERCHANT';
             document.getElementById("billTitle").innerText = "📜 Merchant Bill";
             refreshBillSuggestions();
         }
         function initOtherFBill() {
+            ensureBillDefaultDates();
             document.getElementById("searchName").value = "";
             document.getElementById("billType").value = 'OTHER_FARMER';
             document.getElementById("billTitle").innerText = "📜 शेतकरी बिल (इतर फुले)";
@@ -5279,7 +5527,7 @@
         // 🌟 Farmer Bill Month-to-Month (No Opening Balance) & Merchant Bill 🌟
         function generateFinalBill() {
             let type = val("billType");
-            let n = val("searchName");
+            let n = val("searchName").trim();
             if (!n) return;
             if (n.includes(' | ')) n = n.split(' | ')[0].trim();
             if (type === 'FARMER') {
@@ -5300,11 +5548,27 @@
                         document.getElementById("searchName").value = n;
                     }
                 }
+            } else if (type === 'OTHER_FARMER') {
+                let oList = [...new Set(getOtherFDB().map(e => e.name))];
+                if (!oList.includes(n)) {
+                    let matched = oList.find(o => o.startsWith(n + ".") || o.startsWith(n + " ") || marathiToEnglish(o).toLowerCase().includes(n.toLowerCase()));
+                    if (matched) {
+                        n = matched;
+                        document.getElementById("searchName").value = n;
+                    }
+                }
             }
             let mode = document.querySelector('input[name="billDateMode"]:checked').value; let startFilter = "", endFilter = "", displayDate = "", openingBalDateFilter = "";
 
-            if (mode === 'month') { let m = val("reportMonth"); startFilter = m + "-01"; let year = parseInt(m.split('-')[0]); let month = parseInt(m.split('-')[1]); endFilter = m + "-" + String(new Date(year, month, 0).getDate()).padStart(2, '0'); displayDate = `📅 ${marathiMonths[month - 1]} ${year}`; openingBalDateFilter = startFilter; }
-            else { let s = val("billMainStartDate"); let e = val("billMainEndDate"); startFilter = s; endFilter = e; displayDate = `📅 ${formatDate(s)} ते ${formatDate(e)}`; openingBalDateFilter = s; }
+            if (mode === 'month') {
+                let m = val("reportMonth");
+                if (!m || !m.includes('-')) { alert("⚠️ कृपया महिना निवडा!"); return; }
+                startFilter = m + "-01"; let year = parseInt(m.split('-')[0]); let month = parseInt(m.split('-')[1]); endFilter = m + "-" + String(new Date(year, month, 0).getDate()).padStart(2, '0'); displayDate = `📅 ${marathiMonths[month - 1]} ${year}`; openingBalDateFilter = startFilter;
+            } else {
+                let s = val("billMainStartDate"); let e = val("billMainEndDate");
+                if (!s || !e) { alert("⚠️ कृपया सुरुवात आणि शेवटची तारीख निवडा!"); return; }
+                startFilter = s; endFilter = e; displayDate = `📅 ${formatDate(s)} ते ${formatDate(e)}`; openingBalDateFilter = s;
+            }
 
             closeModal("billModal"); openModal("finalBillModal"); document.getElementById("billMonthDisplay").innerText = displayDate; document.getElementById("billHeaderName").innerText = n; let list = document.getElementById("billTableWrapper"); list.innerHTML = "";
 
@@ -5315,7 +5579,7 @@
 
                 let tStyle = `width:100%; max-width:100%; border-collapse:collapse; font-family:sans-serif; color:#000;`;
                 let tHead = `<table style="${tStyle}"><thead><tr><th style="padding:6.5px 6px; border-bottom:2px solid #000; text-align:left; width:28%; font-size:14px; color:#000;">तारीख</th><th style="padding:6.5px 6px; border-bottom:2px solid #000; text-align:center; width:44%; font-size:14px; color:#000;">तपशील</th><th style="padding:6.5px 6px; border-bottom:2px solid #000; text-align:right; width:28%; font-size:14px; color:#000;">रक्कम (₹)</th></tr></thead><tbody style="font-size:14px;">`;
-                let runningBal = 0; let totalCropAmount = 0; let totalBhade = 0; let totalAdv = 0; let totalPay = 0;
+                let runningBal = 0; let totalCropAmount = 0; let totalBhade = 0; let totalAdvInPeriod = 0; let totalPay = 0;
                 let allRows = [];
 
                 if (filteredData.length > 0) {
@@ -5342,6 +5606,8 @@
                                 allRows.push(`<tr style="background:#ecfdf5;"><td style="padding:4.5px 4px; font-weight:800;">${fDate}</td><td style="padding:4.5px 4px; text-align:center; font-weight:600; color:#059669;">पैसे जमा</td><td style="padding:4.5px 4px; text-align:right; font-weight:800; color:#059669;">- ${e.amount}</td></tr>`);
                             } else if (e.type === 'bhade') {
                                 totalBhade += (Number(e.amount) || 0);
+                            } else if (e.type === 'advance') {
+                                totalAdvInPeriod += (Number(e.amount) || 0);
                             }
                         });
 
@@ -5701,11 +5967,11 @@
                     if (isPaid) {
                         tickHtml = `<span style="color:#16a34a; font-weight:900; font-size:16px; margin-left:6px;" title="बिल पेड केले आहे">✔</span>`;
                         payBtnHtml = `<span onclick="undoPayFarmerBill('${escF}', ${paidEntryId}, ${billPaidAmount})" style="cursor:pointer; background:#dcfce7; color:#15803d; font-size:11px; font-weight:800; padding:2px 7px; border-radius:6px; border:1px solid #86efac; margin-left:6px; display:inline-flex; align-items:center; gap:2px;" title="पेमेंट ₹${billPaidAmount.toLocaleString('en-IN')} | क्लिक करून रद्द करा">Paid ✕</span>`;
-                    } else if (total > 0) {
-                        payBtnHtml = `<button onclick="payFarmerBill('${escF}', ${total})" class="small-btn" style="background:linear-gradient(135deg, #10b981, #059669); color:white; border:none; border-radius:6px; padding:3px 9px; font-size:11px; font-weight:800; cursor:pointer; box-shadow:0 2px 6px rgba(16,185,129,0.3); margin-left:6px; display:inline-flex; align-items:center; gap:3px;" title="${f} चे बिल पेड करा">💳 Pay</button>`;
                     } else if (payTotal > 0 && total > 0) {
                         tickHtml = `<span style="color:#d97706; font-weight:800; font-size:12px; margin-left:6px;">(जमा: ₹${payTotal.toLocaleString('en-IN')})</span>`;
                         payBtnHtml = `<button onclick="payFarmerBill('${escF}', ${total})" class="small-btn" style="background:linear-gradient(135deg, #10b981, #059669); color:white; border:none; border-radius:6px; padding:3px 9px; font-size:11px; font-weight:800; cursor:pointer; box-shadow:0 2px 6px rgba(16,185,129,0.3); margin-left:6px;" title="उर्वरित बिल पेड करा">💳 Pay</button>`;
+                    } else if (total > 0) {
+                        payBtnHtml = `<button onclick="payFarmerBill('${escF}', ${total})" class="small-btn" style="background:linear-gradient(135deg, #10b981, #059669); color:white; border:none; border-radius:6px; padding:3px 9px; font-size:11px; font-weight:800; cursor:pointer; box-shadow:0 2px 6px rgba(16,185,129,0.3); margin-left:6px; display:inline-flex; align-items:center; gap:3px;" title="${f} चे बिल पेड करा">💳 Pay</button>`;
                     }
 
                     let badgeClass = "badge-green"; let styleStr = ""; let prefix = "₹ ";
@@ -5750,16 +6016,16 @@
                 let html = "";
                 let allMerchantsGrandTotal = 0;
                 let merchantArr = getMergedMerchants();
+                let byMerchant = {};
+                for (let i = 0; i < data.length; i++) {
+                    let e = data[i];
+                    if (!e || !e.name) continue;
+                    if (e.type === 'payment') byMerchant[e.name] = (byMerchant[e.name] || 0) - (Number(e.amount) || 0);
+                    else byMerchant[e.name] = (byMerchant[e.name] || 0) + Math.round((Number(e.total) || 0) / 5) * 5;
+                }
                 merchantArr.forEach(m => {
                     if (!m) return;
-                    let total = 0;
-                    data.forEach(e => {
-                        if (e && e.name === m) {
-                            if (e.type === 'payment') total -= (Number(e.amount) || 0);
-                            else total += Math.round((Number(e.total) || 0) / 5) * 5;
-                        }
-                    });
-                    total = Math.round(total / 5) * 5;
+                    let total = Math.round((byMerchant[m] || 0) / 5) * 5;
                     if (total > 0) allMerchantsGrandTotal += total;
 
                     if (search && !m.toLowerCase().includes(search) && !marathiToEnglish(m).toLowerCase().includes(search)) return;
@@ -5795,7 +6061,7 @@
                 if (hIdx !== -1) {
                     hArr[hIdx] = n;
                     hiddenFarmers = hArr;
-                    localStorage.setItem('local_hiddenFarmers', JSON.stringify(hArr));
+                    saveCacheData('hiddenFarmers', hArr);
                     database.ref('hiddenFarmers').set(hArr);
                     try { originalRef('hiddenFarmers').set(hArr); } catch (e) { }
                 }
@@ -5812,7 +6078,7 @@
                 arr.push(nTrim);
             }
             hiddenFarmers = arr; // Update locally immediately
-            localStorage.setItem('local_hiddenFarmers', JSON.stringify(arr));
+            saveCacheData('hiddenFarmers', arr);
             database.ref('hiddenFarmers').set(arr);
             try { originalRef('hiddenFarmers').set(arr); } catch (e) { }
             generateFarmerStatus(); // Update UI immediately
@@ -5826,7 +6092,7 @@
             let nTrim = n.trim();
             let arr = safeArray(hiddenFarmers).filter(h => cleanFarmerName(h) !== cleanFarmerName(nTrim) && getFarmerBaseName(h) !== getFarmerBaseName(nTrim));
             hiddenFarmers = arr; // Update locally immediately
-            localStorage.setItem('local_hiddenFarmers', JSON.stringify(arr));
+            saveCacheData('hiddenFarmers', arr);
             database.ref('hiddenFarmers').set(arr);
             try { originalRef('hiddenFarmers').set(arr); } catch (e) { }
             if (document.getElementById("hiddenFarmersModal").classList.contains("show")) renderHiddenFarmers();
@@ -5864,7 +6130,7 @@
                 saveData(d);
                 let hArr = safeArray(hiddenFarmers).filter(f => f !== n && cleanFarmerName(f) !== cleanFarmerName(n));
                 hiddenFarmers = hArr;
-                localStorage.setItem('local_hiddenFarmers', JSON.stringify(hArr));
+                saveCacheData('hiddenFarmers', hArr);
                 database.ref('hiddenFarmers').set(hArr);
                 try { originalRef('hiddenFarmers').set(hArr); } catch (e) { }
                 generateFarmerStatus();
@@ -6073,11 +6339,27 @@
             let data = getData() || [];
 
             let monthTotalBhade = 0;
-            data.forEach(e => {
-                if (e && e.type === 'bhade' && e.date && e.date.startsWith(selMonth)) {
-                    monthTotalBhade += (Number(e.amount) || 0);
+            let statsByFarmer = {};
+            for (let i = 0; i < data.length; i++) {
+                let e = data[i];
+                if (!e || !e.name || !e.date || !e.date.startsWith(selMonth)) continue;
+                let st = statsByFarmer[e.name];
+                if (!st) {
+                    st = { cropTotal: 0, bhadeTotal: 0, payTotal: 0, bhadeEntries: [] };
+                    statsByFarmer[e.name] = st;
                 }
-            });
+                if (e.type === 'crop') {
+                    st.cropTotal += (Number(e.total) || 0);
+                } else if (e.type === 'bhade') {
+                    let amt = Number(e.amount) || 0;
+                    st.bhadeTotal += amt;
+                    monthTotalBhade += amt;
+                    st.bhadeEntries.push({ id: e.id, amount: e.amount });
+                } else if (e.type === 'payment') {
+                    st.payTotal += (Number(e.amount) || 0);
+                }
+            }
+
             let totalDisplayEl = document.getElementById("bhadeMonthTotalDisplay");
             if (totalDisplayEl) totalDisplayEl.innerText = "₹ " + monthTotalBhade.toLocaleString('en-IN');
 
@@ -6085,64 +6367,52 @@
             let html = "";
             let allFarmers = safeArray(farmers);
 
-            allFarmers.forEach(f => {
+            allFarmers.forEach((f, idx) => {
                 if (!f) return;
-                let cropTotal = 0; let bhadeTotal = 0; let payTotal = 0; let advTotal = 0; let hasDataForMonth = false;
-                let bhadeEntryId = null; let bhadeEntryAmount = 0;
+                let st = statsByFarmer[f];
+                if (!st) return;
 
-                data.forEach(e => {
-                    if (e && e.name === f) {
-                        if (selMonth && (!e.date || !e.date.startsWith(selMonth))) return;
-                        if (selMonth && e.date && e.date.startsWith(selMonth)) hasDataForMonth = true;
-
-                        if (e.type === 'crop') cropTotal += (Number(e.total) || 0);
-                        else if (e.type === 'bhade') {
-                            bhadeTotal += (Number(e.amount) || 0);
-                            bhadeEntryId = e.id;
-                            bhadeEntryAmount = e.amount;
-                        } else if (e.type === 'payment') {
-                            payTotal += (Number(e.amount) || 0);
-                        } else if (e.type === 'advance') {
-                            // Advance does not reduce the monthly payable amount in the same way, but it is a debt. 
-                            // Usually, the farmer's payable amount is crop - commission - bhade - pay.
-                        }
-                    }
-                });
+                let cropTotal = st.cropTotal;
+                let bhadeTotal = st.bhadeTotal;
+                let payTotal = st.payTotal;
+                let bhadeEntries = st.bhadeEntries;
 
                 let tenPercentDeduction = Math.round((cropTotal * 0.10) / 5) * 5;
                 let afterCommission = Math.round((cropTotal - tenPercentDeduction) / 5) * 5;
                 let total = Math.round((afterCommission - payTotal - bhadeTotal) / 5) * 5;
 
-                if (selMonth && !hasDataForMonth) return;
+                let rowKey = "row_" + idx;
+                let escF = f.replace(/'/g, "\\'").replace(/"/g, '&quot;');
 
-                let safeF = f.replace(/[^a-zA-Z0-9]/g, '_');
+                let tickHtml = bhadeEntries.length > 0 ? `<span style="color:#2563eb; margin-left:5px; font-size:16px;" title="गाडी भाडे वजा झाले आहे">✔</span>` : "";
 
-                let tickHtml = bhadeEntryId ? `<span style="color:#2563eb; margin-left:5px; font-size:16px;" title="गाडी भाडे वजा झाले आहे">✔</span>` : "";
-
-                html += `<tr style="cursor:pointer;" onclick="toggleBhadeExpand('${safeF}')">
+                html += `<tr style="cursor:pointer;" onclick="toggleBhadeExpand('${rowKey}')">
                             <td style="font-weight:700; color:#1e293b; padding:10px; display:flex; align-items:center;">${f} ${tickHtml} <span style="font-size:10px; color:#db2777; margin-left:auto;">▼</span></td>
                             <td style="text-align:right; font-weight:800; color:#db2777; padding:10px;">₹ ${total.toLocaleString('en-IN')}</td>
                          </tr>`;
 
                 let btnHtml = "";
                 let bhadeHistoryHtml = "";
-                if (bhadeEntryId) {
-                    bhadeHistoryHtml = `<div style="display:flex; justify-content:space-between; padding:5px 0; align-items:center;">
-                        <span style="color:#8e8e93;">वजा केलेले गाडी भाडे:</span>
-                        <div style="display:flex; align-items:center; gap:12px;">
-                            <span style="font-weight:800; color:#db2777; font-size:16px;">- ₹${Number(bhadeEntryAmount).toLocaleString('en-IN')}</span>
-                            <span onclick="editBhadePrompt('${f}', ${bhadeEntryId}, ${bhadeEntryAmount})" style="cursor:pointer; font-size:16px;" title="बदला">✏️</span>
-                            <span onclick="deleteBhadePrompt('${f}', ${bhadeEntryId})" style="cursor:pointer; font-size:16px;" title="डिलीट करा">🗑️</span>
-                        </div>
-                    </div>`;
+                if (bhadeEntries.length > 0) {
+                    bhadeEntries.forEach((be, bi) => {
+                        let label = bhadeEntries.length > 1 ? `वजा केलेले गाडी भाडे (${bi + 1}):` : `वजा केलेले गाडी भाडे:`;
+                        bhadeHistoryHtml += `<div style="display:flex; justify-content:space-between; padding:5px 0; align-items:center;">
+                            <span style="color:#8e8e93;">${label}</span>
+                            <div style="display:flex; align-items:center; gap:12px;">
+                                <span style="font-weight:800; color:#db2777; font-size:16px;">- ₹${Number(be.amount).toLocaleString('en-IN')}</span>
+                                <span onclick="editBhadePrompt('${escF}', ${be.id}, ${be.amount})" style="cursor:pointer; font-size:16px;" title="बदला">✏️</span>
+                                <span onclick="deleteBhadePrompt('${escF}', ${be.id})" style="cursor:pointer; font-size:16px;" title="डिलीट करा">🗑️</span>
+                            </div>
+                        </div>`;
+                    });
                 } else {
                     btnHtml = `<div style="display:flex; margin-top:10px;">
-                        <input type="number" id="bhade_input_${safeF}" placeholder="भाडे रक्कम टाका" style="flex:1; padding:8px; border:1px solid #fbcfe8; border-radius:8px 0 0 8px; font-weight:700; font-size:14px; outline:none; text-align:center;">
-                        <button onclick="deductBhadeInline('${f}', '${safeF}')" style="background:#db2777; color:white; border:none; padding:8px 15px; border-radius:0 8px 8px 0; font-weight:700; cursor:pointer;">➕ वजा करा</button>
+                        <input type="number" id="bhade_input_${rowKey}" placeholder="भाडे रक्कम टाका" style="flex:1; padding:8px; border:1px solid #fbcfe8; border-radius:8px 0 0 8px; font-weight:700; font-size:14px; outline:none; text-align:center;">
+                        <button onclick="deductBhadeInline('${escF}', '${rowKey}', this)" style="background:#db2777; color:white; border:none; padding:8px 15px; border-radius:0 8px 8px 0; font-weight:700; cursor:pointer;">➕ वजा करा</button>
                     </div>`;
                 }
 
-                html += `<tr id="bhade_exp_${safeF}" style="display:none; background:#fdf2f8;">
+                html += `<tr id="bhade_exp_${rowKey}" style="display:none; background:#fdf2f8;">
                             <td colspan="2" style="padding:10px; font-size:13px;">
                                 <div style="display:flex; justify-content:space-between; margin-bottom:4px; color:#1e293b;"><span>एकूण रक्कम (कमिशन वजा करून):</span><span style="font-weight:700;">₹ ${afterCommission.toLocaleString('en-IN')}</span></div>
                                 ${payTotal > 0 ? `<div style="display:flex; justify-content:space-between; margin-bottom:4px; color:#059669;"><span>पैसे जमा:</span><span style="font-weight:700;">- ₹ ${payTotal.toLocaleString('en-IN')}</span></div>` : ''}
@@ -6155,26 +6425,42 @@
             tbody.innerHTML = html || "<tr><td colspan='2' style='text-align:center; padding:20px; color:#8e8e93; font-weight:600;'>या महिन्यात कोणतीही नोंद नाही</td></tr>";
         }
 
-        function deductBhadeInline(farmerName, safeF) {
-            let inputEl = document.getElementById("bhade_input_" + safeF);
+        let isDeductingBhade = false;
+        function deductBhadeInline(farmerName, rowKey, btnEl) {
+            if (isDeductingBhade) return;
+            let inputEl = document.getElementById("bhade_input_" + rowKey);
+            if (!inputEl) return;
             let amt = inputEl.value;
-            if (amt !== null && amt.trim() !== "") {
-                let a = parseFloat(amt);
-                if (isNaN(a) || a <= 0) { alert("❌ चुकीची रक्कम!"); return; }
+            if (amt === null || amt.trim() === "") return;
+            let a = parseFloat(amt);
+            if (isNaN(a) || a <= 0) { alert("❌ चुकीची रक्कम!"); return; }
 
-                let bm = val("bhadeMonth");
-                let d = new Date().toISOString().split('T')[0];
-                if (bm) {
-                    let y = parseInt(bm.split('-')[0]); let mo = parseInt(bm.split('-')[1]);
-                    let lastDay = new Date(y, mo, 0).getDate();
-                    d = `${y}-${String(mo).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
-                }
+            let bm = val("bhadeMonth");
+            let d = new Date().toISOString().split('T')[0];
+            if (bm) {
+                let y = parseInt(bm.split('-')[0]); let mo = parseInt(bm.split('-')[1]);
+                let lastDay = new Date(y, mo, 0).getDate();
+                d = `${y}-${String(mo).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+            }
 
-                let data = getData();
+            let data = getData();
+            if (bm && data.some(e => e && e.type === 'bhade' && e.name === farmerName && e.date && e.date.startsWith(bm))) {
+                renderBhadeList();
+                return;
+            }
+
+            isDeductingBhade = true;
+            inputEl.value = "";
+            if (btnEl) { btnEl.disabled = true; btnEl.style.opacity = "0.6"; }
+            try {
                 data.push({ id: Date.now(), date: d, name: farmerName, type: 'bhade', amount: a });
                 saveData(data);
                 renderBhadeList();
-                generateFarmerStatus();
+                if (document.getElementById("listModal") && document.getElementById("listModal").classList.contains("show")) {
+                    generateFarmerStatus();
+                }
+            } finally {
+                setTimeout(() => { isDeductingBhade = false; }, 350);
             }
         }
 
@@ -6189,7 +6475,9 @@
                     data[idx].amount = a;
                     saveData(data);
                     renderBhadeList();
-                    generateFarmerStatus();
+                    if (document.getElementById("listModal") && document.getElementById("listModal").classList.contains("show")) {
+                        generateFarmerStatus();
+                    }
                 }
             }
         }
@@ -6199,7 +6487,9 @@
                 let data = getData().filter(e => e.id !== entryId);
                 saveData(data);
                 renderBhadeList();
-                generateFarmerStatus();
+                if (document.getElementById("listModal") && document.getElementById("listModal").classList.contains("show")) {
+                    generateFarmerStatus();
+                }
             }
         }
 
