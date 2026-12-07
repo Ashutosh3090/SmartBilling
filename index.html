@@ -3423,16 +3423,17 @@
                 if (kv['dirty_' + p] === true) inMemoryDirtyPaths.add(p);
             });
             const applyIfNeeded = (path, setter, sanitizeIt) => {
+                if (dirtyVersion[path]) return; // Never overwrite newer in-session edits
                 const val = kv['local_' + path];
                 if (val && (!serverLoadedPaths.has(path) || inMemoryDirtyPaths.has(path))) {
                     setter(sanitizeIt ? sanitizeData(val) : safeArray(val));
                     hydratedAny = true;
                 }
             };
-            if (!safeLocalGet('local_cropData')) applyIfNeeded('cropData', v => { cropDataDB = v; }, true);
-            if (!safeLocalGet('local_merchantData')) applyIfNeeded('merchantData', v => { merchantDB = v; }, true);
-            if (!safeLocalGet('local_bagData')) applyIfNeeded('bagData', v => { bagDB = v; }, true);
-            if (!safeLocalGet('local_otherFarmersData')) applyIfNeeded('otherFarmersData', v => { otherFarmersDB = v; }, true);
+            if (!safeLocalGet('local_cropData') || kv['dirty_cropData'] === true) applyIfNeeded('cropData', v => { cropDataDB = v; }, true);
+            if (!safeLocalGet('local_merchantData') || kv['dirty_merchantData'] === true) applyIfNeeded('merchantData', v => { merchantDB = v; }, true);
+            if (!safeLocalGet('local_bagData') || kv['dirty_bagData'] === true) applyIfNeeded('bagData', v => { bagDB = v; }, true);
+            if (!safeLocalGet('local_otherFarmersData') || kv['dirty_otherFarmersData'] === true) applyIfNeeded('otherFarmersData', v => { otherFarmersDB = v; }, true);
             if (kv['dirty_farmers'] === true) applyIfNeeded('farmers', v => { farmers = v; }, false);
             if (kv['dirty_merchants'] === true) applyIfNeeded('merchants', v => { merchants = v; }, false);
             if (kv['dirty_hiddenFarmers'] === true) applyIfNeeded('hiddenFarmers', v => { hiddenFarmers = v; }, false);
@@ -3856,6 +3857,9 @@
                 }
             } else {
                 let localO = sanitizeData(loadLocalBackup('otherFarmersData', []));
+                if ((!localO || localO.length === 0) && otherFarmersDB && otherFarmersDB.length > 0) {
+                    localO = otherFarmersDB;
+                }
                 if (localO && localO.length > 0) {
                     otherFarmersDB = localO;
                     database.ref('otherFarmersData').set(localO);
@@ -5078,25 +5082,32 @@
             }
         }
 
+        let isSavingCrop = false;
         function saveCrop() {
+            if (isSavingCrop) return;
             let d = val("dateInput"); let n = val("farmerName").trim(); let w = parseFloat(val("weight")); let r = parseFloat(val("rate"));
             if (!d || !n || !w || !r) { alert("माहिती भरा!"); return; }
             let mArr = safeArray(farmers); if (!mArr.includes(n)) { mArr.push(n); database.ref('farmers').set(mArr); }
             let data = getData();
             if (data.some(e => e && e.date === d && e.name === n && e.type === 'crop')) { alert(`⚠️ ${n} ची आजची (${formatDate(d)}) खरेदी आधीच भरलेली आहे!\nएकाच दिवशी डबल एंट्री करता येणार नाही.`); return; }
-            data = data.filter(e => !(e && e.date === d && cleanFarmerName(e.name) === cleanFarmerName(n) && e.type === 'no_crop'));
-            data.push({ id: Date.now(), date: d, name: n, type: 'crop', weight: w, rate: r, total: Math.round((w * r) / 5) * 5 });
-            saveData(data);
-            document.getElementById("weight").value = "";
-            document.getElementById("farmerName").value = "";
-            let box = document.getElementById("cropLiveTotalBox");
-            if (box) box.style.display = "none";
-            let valEl = document.getElementById("cropLiveTotalVal");
-            if (valEl) valEl.innerText = "0";
-            let btn = document.getElementById("mainBtn");
-            btn.innerText = "✅ Saved!";
-            setTimeout(() => { btn.innerHTML = "💾 शेतकरी नोंद सेव्ह करा (Save Entry)"; document.getElementById("farmerName").focus(); }, 900);
-            if (typeof updateDashboard === 'function') updateDashboard();
+            isSavingCrop = true;
+            try {
+                data = data.filter(e => !(e && e.date === d && cleanFarmerName(e.name) === cleanFarmerName(n) && e.type === 'no_crop'));
+                data.push({ id: Date.now(), date: d, name: n, type: 'crop', weight: w, rate: r, total: Math.round((w * r) / 5) * 5 });
+                saveData(data);
+                document.getElementById("weight").value = "";
+                document.getElementById("farmerName").value = "";
+                let box = document.getElementById("cropLiveTotalBox");
+                if (box) box.style.display = "none";
+                let valEl = document.getElementById("cropLiveTotalVal");
+                if (valEl) valEl.innerText = "0";
+                let btn = document.getElementById("mainBtn");
+                btn.innerText = "✅ Saved!";
+                setTimeout(() => { btn.innerHTML = "💾 शेतकरी नोंद सेव्ह करा (Save Entry)"; document.getElementById("farmerName").focus(); }, 900);
+                if (typeof updateDashboard === 'function') updateDashboard();
+            } finally {
+                setTimeout(() => { isSavingCrop = false; }, 350);
+            }
         }
 
         // ==========================================
@@ -6263,7 +6274,24 @@
 
         function saveBagEntry() { let date = val("bagDate"); let name = val("bagName").trim(); let qty = parseInt(val("bagQty")); let type = val("bagType"); let rate = parseFloat(val("bagRate")) || 0; if (!date || !name || !qty) return; let bArr = safeArray(bagPersons); if (!bArr.includes(name)) { bArr.push(name); database.ref('bagPersons').set(bArr); loadBagPersonList(); } let data = getBagDB(); if (data.some(e => e && e.date === date && e.name === name)) return; data.push({ id: Date.now(), date, name, qty, type, rate, total: Math.round((qty * rate) / 5) * 5 }); saveBagDB(data); document.getElementById("bagQty").value = ""; document.getElementById("bagName").value = ""; }
         function initBagJama() { document.getElementById("bagJamaDateOut").value = val("dateInput"); }
-        function saveBagJama() { let date = val("bagJamaDateOut"); let name = val("bagJamaNameOut").trim(); let amt = parseFloat(val("bagJamaAmountOut")); if (!date || !name || !amt) return; let bArr = safeArray(bagPersons); if (!bArr.includes(name)) { bArr.push(name); database.ref('bagPersons').set(bArr); loadBagPersonList(); } let data = getBagDB(); data.push({ id: Date.now(), date: date, name: name, type: 'payment', amount: amt }); saveBagDB(data); document.getElementById("bagJamaAmountOut").value = ""; closeModal('bagJamaModal'); if (document.getElementById("bagPersonListModal").classList.contains("show")) renderBagPersonList(); }
+        let isSavingBagJama = false;
+        function saveBagJama() {
+            if (isSavingBagJama) return;
+            let date = val("bagJamaDateOut"); let name = val("bagJamaNameOut").trim(); let amt = parseFloat(val("bagJamaAmountOut"));
+            if (!date || !name || !amt) return;
+            isSavingBagJama = true;
+            try {
+                document.getElementById("bagJamaAmountOut").value = "";
+                let bArr = safeArray(bagPersons); if (!bArr.includes(name)) { bArr.push(name); database.ref('bagPersons').set(bArr); loadBagPersonList(); }
+                let data = getBagDB();
+                data.push({ id: Date.now(), date: date, name: name, type: 'payment', amount: amt });
+                saveBagDB(data);
+                closeModal('bagJamaModal');
+                if (document.getElementById("bagPersonListModal").classList.contains("show")) renderBagPersonList();
+            } finally {
+                setTimeout(() => { isSavingBagJama = false; }, 350);
+            }
+        }
 
         let isBagPersonListMode = false;
         function toggleBagPersonListMode() {
@@ -6563,7 +6591,25 @@
         }
 
         function initAdv() { document.getElementById("advDate").value = val("dateInput"); }
-        function saveAdvance(mode) { let d = val("advDate"); let n = val("advFarmerName").trim(); let a = parseFloat(val("advAmount")); if (!d || !n || !a) return; let mArr = safeArray(farmers); if (!mArr.includes(n)) { mArr.push(n); database.ref('farmers').set(mArr); } let finalAmt = mode === 'GIVE' ? a : -a; let data = getData(); data.push({ id: Date.now(), date: d, name: n, type: 'advance', amount: finalAmt }); saveData(data); document.getElementById("advAmount").value = ""; document.getElementById("advFarmerName").value = ""; alert("✅ उचल नोंदवली!"); if (document.getElementById("advListModal").classList.contains("show")) renderAdvList(); }
+        let isSavingAdvance = false;
+        function saveAdvance(mode) {
+            if (isSavingAdvance) return;
+            let d = val("advDate"); let n = val("advFarmerName").trim(); let a = parseFloat(val("advAmount"));
+            if (!d || !n || !a) return;
+            isSavingAdvance = true;
+            try {
+                document.getElementById("advAmount").value = ""; document.getElementById("advFarmerName").value = "";
+                let mArr = safeArray(farmers); if (!mArr.includes(n)) { mArr.push(n); database.ref('farmers').set(mArr); }
+                let finalAmt = mode === 'GIVE' ? a : -a;
+                let data = getData();
+                data.push({ id: Date.now(), date: d, name: n, type: 'advance', amount: finalAmt });
+                saveData(data);
+                alert("✅ उचल नोंदवली!");
+                if (document.getElementById("advListModal").classList.contains("show")) renderAdvList();
+            } finally {
+                setTimeout(() => { isSavingAdvance = false; }, 350);
+            }
+        }
         let isAdvHistMode = false;
         function toggleAdvHistMode() {
             if (currentUserRole !== 'admin') { alert("❌ फक्त मालक सेटिंग्ज बदलू शकतात."); return; }
