@@ -10,7 +10,7 @@
         rel="stylesheet">
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
 
     <style>
         :root {
@@ -3156,8 +3156,14 @@
         const val = id => document.getElementById(id) ? document.getElementById(id).value : "";
         const ADMIN_PIN = "1504"; const STAFF_PIN = "2000"; let currentUserRole = "staff";
         const firebaseConfig = { apiKey: "AIzaSyD1XNdHAgGO4teBASsQG35UuG4OJrVzV08", authDomain: "smartbilling-6262c.firebaseapp.com", databaseURL: "https://smartbilling-6262c-default-rtdb.firebaseio.com", projectId: "smartbilling-6262c" };
-        if (!firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
-        const database = firebase.database();
+        let isFirebaseReady = (typeof firebase !== 'undefined' && typeof firebase.database === 'function');
+        if (isFirebaseReady && !firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
+        const database = isFirebaseReady ? firebase.database() : {
+            ref: () => ({
+                on: () => {},
+                set: () => Promise.reject(new Error("Offline: Firebase SDK not loaded"))
+            })
+        };
 
         function marathiToEnglish(t) { if (!t) return ""; const m = { 'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'tr', 'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n', 'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n', 'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm', 'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh', 'ष': 'sh', 'स': 's', 'ह': 'h', 'ळ': 'l', 'क्ष': 'ksh', 'ज्ञ': 'dny', 'ा': 'a', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ं': 'm', 'ः': 'h', 'अ': 'a', 'आ': 'a', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au', '्': '' }; let e = ""; for (let c of t) { e += m[c] || c; } return e; }
         function verifyPin() { let p = val("loginPin"); if (p === ADMIN_PIN) { sessionStorage.setItem("isLoggedIn", "true"); sessionStorage.setItem("userRole", "admin"); currentUserRole = "admin"; unlockApp(); } else if (p === STAFF_PIN) { sessionStorage.setItem("isLoggedIn", "true"); sessionStorage.setItem("userRole", "staff"); currentUserRole = "staff"; unlockApp(); } else { alert("❌ चुकीचा पिन!"); document.getElementById("loginPin").value = ""; } }
@@ -3194,6 +3200,7 @@
             }
             updateAlertBadge();
             updateDashboard();
+            if (typeof attachConnectedStatusListener === 'function') attachConnectedStatusListener();
         }
         document.addEventListener("DOMContentLoaded", () => {
             if (sessionStorage.getItem("isLoggedIn") === "true") { currentUserRole = sessionStorage.getItem("userRole") || "staff"; unlockApp(); }
@@ -3212,21 +3219,35 @@
             if (typeof refreshBillSuggestions === 'function') refreshBillSuggestions();
         });
 
-        firebase.database().ref(".info/connected").on("value", (s) => {
-            let st = document.getElementById("syncStatus");
-            let hSync = document.getElementById("headerSyncBadge");
-            if (currentUserRole !== "staff") {
-                if (s.val() === true) {
-                    if (st) { st.innerText = "🟢 Online"; st.style.background = "#10b981"; }
-                    if (hSync) { hSync.innerText = "🟢 ऑनलाइन"; hSync.className = "badge online"; }
-                } else {
-                    if (st) { st.innerText = "🔴 Offline"; st.style.background = "#ef4444"; }
+        function attachConnectedStatusListener() {
+            if (!isFirebaseReady) {
+                let st = document.getElementById("syncStatus");
+                let hSync = document.getElementById("headerSyncBadge");
+                if (currentUserRole !== "staff") {
+                    if (st) { st.innerText = "📴 Offline"; st.style.background = "#64748b"; }
                     if (hSync) { hSync.innerText = "🔴 ऑफलाइन"; hSync.className = "badge offline"; }
+                } else {
+                    if (hSync) { hSync.innerText = "🟡 कर्मचारी"; hSync.className = "badge"; }
                 }
-            } else {
-                if (hSync) { hSync.innerText = "🟡 कर्मचारी"; hSync.className = "badge"; }
+                return;
             }
-        });
+            firebase.database().ref(".info/connected").on("value", (s) => {
+                let st = document.getElementById("syncStatus");
+                let hSync = document.getElementById("headerSyncBadge");
+                if (currentUserRole !== "staff") {
+                    if (s.val() === true) {
+                        if (st) { st.innerText = "🟢 Online"; st.style.background = "#10b981"; }
+                        if (hSync) { hSync.innerText = "🟢 ऑनलाइन"; hSync.className = "badge online"; }
+                    } else {
+                        if (st) { st.innerText = "🔴 Offline"; st.style.background = "#ef4444"; }
+                        if (hSync) { hSync.innerText = "🔴 ऑफलाइन"; hSync.className = "badge offline"; }
+                    }
+                } else {
+                    if (hSync) { hSync.innerText = "🟡 कर्मचारी"; hSync.className = "badge"; }
+                }
+            });
+        }
+        attachConnectedStatusListener();
 
         function openModal(id, cb) { let m = document.getElementById(id); m.style.display = "block"; setTimeout(() => m.classList.add("show"), 10); if (id === 'merchantHubModal' && typeof initMerchantHub === 'function') initMerchantHub(); if (cb) cb(); }
         function closeModal(id) { let m = document.getElementById(id); m.classList.remove("show"); setTimeout(() => m.style.display = "none", 300); }
@@ -3420,6 +3441,8 @@
                 if (typeof loadFarmerList === 'function') loadFarmerList();
                 if (typeof loadMerchantList === 'function') loadMerchantList();
                 if (typeof loadBagPersonList === 'function') loadBagPersonList();
+                if (typeof refreshBillSuggestions === 'function') refreshBillSuggestions();
+                if (typeof updateAlertBadge === 'function') updateAlertBadge();
                 if (typeof updateDashboard === 'function') updateDashboard();
             }
             if (inMemoryDirtyPaths.size > 0) triggerSync();
@@ -3456,7 +3479,43 @@
         let dirtyVersion = {};
         let syncDebounceTimer = null;
         let lastUploadedJson = {};
-        const originalRef = database.ref.bind(database);
+        let isLoadingFirebaseSDK = false;
+        const deferredServerListeners = [];
+        let originalRef = database.ref.bind(database);
+
+        function loadScriptAsync(src) {
+            return new Promise((resolve, reject) => {
+                if (typeof document === 'undefined' || !document.head) { reject(new Error('No document')); return; }
+                const s = document.createElement('script');
+                s.src = src;
+                s.onload = () => resolve();
+                s.onerror = () => reject(new Error('Failed to load ' + src));
+                document.head.appendChild(s);
+            });
+        }
+
+        function loadFirebaseSDKAndReconnect() {
+            if (isFirebaseReady || isLoadingFirebaseSDK || !navigator.onLine) return;
+            isLoadingFirebaseSDK = true;
+            loadScriptAsync('https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js')
+                .then(() => loadScriptAsync('https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js'))
+                .then(() => {
+                    isLoadingFirebaseSDK = false;
+                    if (typeof firebase !== 'undefined' && typeof firebase.database === 'function') {
+                        if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+                        originalRef = firebase.database().ref.bind(firebase.database());
+                        isFirebaseReady = true;
+                        attachConnectedStatusListener();
+                        deferredServerListeners.forEach(item => {
+                            originalRef(item.path).on('value', item.handler);
+                        });
+                        triggerSync();
+                    }
+                })
+                .catch(() => {
+                    isLoadingFirebaseSDK = false;
+                });
+        }
 
         function scheduleTriggerSync() {
             clearTimeout(syncDebounceTimer);
@@ -3471,7 +3530,6 @@
             const r = originalRef(path);
 
             // 1. Override .set() to save locally (IndexedDB + memory + safe localStorage) and queue sync
-            const originalSet = r.set.bind(r);
             r.set = function (data) {
                 dirtyVersion[path] = (dirtyVersion[path] || 0) + 1;
                 inMemoryDirtyPaths.add(path);
@@ -3490,7 +3548,7 @@
                     let hasLocalCache = false;
                     let raw = safeLocalGet('local_' + path);
                     if (raw) { try { let parsed = JSON.parse(raw); if (parsed) { hasLocalCache = true; callback({ exists: () => true, val: () => parsed }); } } catch (e) { } }
-                    return originalOn('value', (snapshot) => {
+                    const serverHandler = (snapshot) => {
                         serverLoadedPaths.add(path);
                         if (isPathDirty(path)) {
                             console.log(`[Offline Sync] Ignored server update for ${path} due to pending local changes.`);
@@ -3507,7 +3565,12 @@
                         hasLocalCache = true;
                         lastUploadedJson[path] = null;
                         callback(snapshot);
-                    });
+                    };
+                    if (!isFirebaseReady) {
+                        deferredServerListeners.push({ path, handler: serverHandler });
+                        return;
+                    }
+                    return originalOn('value', serverHandler);
                 }
                 return originalOn(eventType, callback);
             };
@@ -3519,6 +3582,11 @@
             // Auto-recover if a previous mobile/iOS background network call got stuck > 15s
             if (isSyncing && Date.now() - syncStartedAt > 15000) {
                 isSyncing = false;
+            }
+            if (!isFirebaseReady) {
+                if (navigator.onLine) loadFirebaseSDKAndReconnect();
+                updateSyncUI();
+                return;
             }
             if (!navigator.onLine || isSyncing) { updateSyncUI(); return; }
 
@@ -5481,6 +5549,7 @@
         }
 
         function downloadBillPDF(areaId, type) {
+            if (typeof html2pdf === 'undefined') { alert("⚠️ PDF डाउनलोड करण्यासाठी इंटरनेट चालू ठेवा (किंवा 🖨️ Print वापरा)."); return; }
             let nE = type === 'BAG' ? document.getElementById("bagBillHeaderName") : document.getElementById("billHeaderName"); let safeName = nE && nE.innerText !== "---" ? nE.innerText.trim() : "Billing"; let element = document.getElementById(areaId);
             let opt = { margin: [4, 2, 4, 2], filename: `${safeName}_${type}_Bill.pdf`, image: { type: 'jpeg', quality: 1 }, html2canvas: { scale: 2, useCORS: true, windowWidth: 1020 }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['avoid-all', 'css', 'legacy'] } }; html2pdf().set(opt).from(element).save();
         }
