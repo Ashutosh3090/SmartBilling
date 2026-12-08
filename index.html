@@ -9,6 +9,7 @@
         href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Poppins:wght@400;500;600;700;800;900&display=swap"
         rel="stylesheet">
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
 
@@ -1291,6 +1292,13 @@
                 onclick="verifyPin()">
                 🔓 सिस्टीम उघडा (Unlock System)
             </button>
+            <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.12); text-align:center;">
+                <span id="loginFirebaseAuthStatus" style="font-size:11px; color:#94a3b8; font-weight:600; display:block; margin-bottom:6px;">🔐 Firebase सुरक्षा तपासत आहे...</span>
+                <button type="button" onclick="openModal('firebaseAuthModal'); updateFirebaseAuthUI();"
+                    style="background: rgba(255,255,255,0.1); color:#e2e8f0; border:1px solid rgba(255,255,255,0.22); padding:6px 12px; border-radius:10px; font-size:11.5px; font-weight:700; cursor:pointer;">
+                    🔐 Firebase खाते लॉगिन / सुरक्षा
+                </button>
+            </div>
         </div>
     </div>
 
@@ -1311,6 +1319,8 @@
                     <div class="app-header-controls">
                         <span id="headerRoleBadge" class="header-pill-badge role-badge">👑 मालक</span>
                         <span id="headerSyncBadge" class="header-pill-badge online-badge">🟢 ऑनलाइन</span>
+                        <button id="firebaseAuthBtn" class="header-icon-btn" title="Firebase सुरक्षा लॉक (Auth)"
+                            onclick="openModal('firebaseAuthModal'); updateFirebaseAuthUI();">🔐</button>
                         <button class="header-icon-btn" title="रिफ्रेश करा"
                             onclick="updateDashboard(); if(typeof syncRates==='function')syncRates();">🔄</button>
                         <button class="header-icon-btn logout-btn" title="बाहेर पडा (Logout)"
@@ -3152,11 +3162,54 @@
             </div>
         </div>
     </div>
+
+    <div id="firebaseAuthModal" class="modal no-print" style="z-index: 100000;">
+        <div class="modal-content" style="max-width: 440px;">
+            <div class="close-icon" onclick="closeModal('firebaseAuthModal')">✕</div>
+            <h3 style="color: #4f46e5; margin-bottom: 6px;">🔐 Firebase डेटाबेस सुरक्षा लॉक</h3>
+            <p id="fbAuthModalStatus" style="text-align:center; font-size:12px; font-weight:700; color:#64748b; margin-bottom:14px;">तपासत आहे...</p>
+
+            <div id="fbAuthLoginBox" class="section-box" style="background:#f8fafc; border:1px solid #cbd5e1; margin-bottom:12px;">
+                <div class="input-group" style="margin-bottom:10px;">
+                    <label>Firebase Email:</label>
+                    <input type="email" id="fbAuthEmail" placeholder="example@gmail.com" autocomplete="username">
+                </div>
+                <div class="input-group" style="margin-bottom:12px;">
+                    <label>Firebase Password:</label>
+                    <input type="password" id="fbAuthPass" placeholder="••••••••" autocomplete="current-password"
+                        onkeydown="if(event.key==='Enter'){event.preventDefault(); loginFirebaseAuth();}">
+                </div>
+                <button type="button" id="fbAuthLoginSubmitBtn" class="btn-add bg-gradient-blue" onclick="loginFirebaseAuth()">
+                    🔐 Firebase लॉगिन करा
+                </button>
+            </div>
+
+            <div id="fbAuthSignedInBox" class="section-box" style="display:none; background:#ecfdf5; border:1px solid #86efac; text-align:center; margin-bottom:12px;">
+                <div style="font-size:13px; font-weight:800; color:#15803d; margin-bottom:6px;">✅ Firebase खाते सुरक्षितरीत्या जोडलेले आहे</div>
+                <div id="fbAuthSignedInEmail" style="font-size:12.5px; font-weight:700; color:#0f172a; margin-bottom:12px;">---</div>
+                <button type="button" class="btn-add" style="background:linear-gradient(135deg, #ef4444, #dc2626);" onclick="logoutFirebaseAuth()">
+                    🚪 Firebase मधून Sign Out करा
+                </button>
+            </div>
+
+            <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:10px 12px; font-size:11.5px; color:#92400e; line-height:1.5;">
+                <b>🔒 सर्व्हर लॉक कसा चालू करायचा (एकदाच):</b><br>
+                1. Firebase Console &gt; <b>Authentication &gt; Sign-in method</b> मध्ये <b>Email/Password</b> चालू करा आणि <b>Users</b> मध्ये तुमचा Email/Password तयार करा.<br>
+                2. वर त्याच Email/Password ने एकदा लॉगिन करा (पुढे फोन/PC लक्षात ठेवेल).<br>
+                3. शेवटी <b>Realtime Database &gt; Rules</b> मध्ये हे सेट करा:<br>
+                <code style="display:block; background:#fff; padding:4px 6px; border-radius:6px; margin-top:4px; color:#0f172a; font-size:11px;">{ "rules": { ".read": "auth != null", ".write": "auth != null" } }</code>
+            </div>
+        </div>
+    </div>
     <script>
         const val = id => document.getElementById(id) ? document.getElementById(id).value : "";
         const ADMIN_PIN = "1504"; const STAFF_PIN = "2000"; let currentUserRole = "staff";
         const firebaseConfig = { apiKey: "AIzaSyD1XNdHAgGO4teBASsQG35UuG4OJrVzV08", authDomain: "smartbilling-6262c.firebaseapp.com", databaseURL: "https://smartbilling-6262c-default-rtdb.firebaseio.com", projectId: "smartbilling-6262c" };
         let isFirebaseReady = (typeof firebase !== 'undefined' && typeof firebase.database === 'function');
+        let isFirebaseAuthReady = (typeof firebase !== 'undefined' && typeof firebase.auth === 'function');
+        let currentFirebaseUser = null;
+        let firebasePermissionDenied = false;
+        let authPromptShownOnce = false;
         if (isFirebaseReady && !firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
         const database = isFirebaseReady ? firebase.database() : {
             ref: () => ({
@@ -3482,7 +3535,123 @@
         let lastUploadedJson = {};
         let isLoadingFirebaseSDK = false;
         const deferredServerListeners = [];
+        const allServerListeners = [];
+        let firebaseAuthInitialized = false;
         let originalRef = database.ref.bind(database);
+
+        function updateFirebaseAuthUI() {
+            let loginSt = document.getElementById("loginFirebaseAuthStatus");
+            let headerBtn = document.getElementById("firebaseAuthBtn");
+            let modalSt = document.getElementById("fbAuthModalStatus");
+            let loginBox = document.getElementById("fbAuthLoginBox");
+            let signedInBox = document.getElementById("fbAuthSignedInBox");
+            let signedEmail = document.getElementById("fbAuthSignedInEmail");
+
+            if (!isFirebaseAuthReady) {
+                if (loginSt) { loginSt.innerText = "📴 ऑफलाइन मोड (Firebase Auth लोड नाही)"; loginSt.style.color = "#94a3b8"; }
+                if (modalSt) { modalSt.innerText = "📴 इंटरनेट बंद असल्यामुळे Firebase लॉगिन उपलब्ध नाही."; modalSt.style.color = "#64748b"; }
+                if (headerBtn) headerBtn.title = "Firebase Auth (Offline)";
+                return;
+            }
+
+            let user = currentFirebaseUser || (firebase.auth && firebase.auth().currentUser ? firebase.auth().currentUser : null);
+            if (user) {
+                let mail = user.email || "Authenticated User";
+                if (loginSt) { loginSt.innerText = `🟢 Firebase लॉगिन चालू: ${mail}`; loginSt.style.color = "#86efac"; }
+                if (headerBtn) { headerBtn.innerText = "🔐"; headerBtn.title = `Firebase लॉगिन: ${mail}`; headerBtn.style.background = "rgba(16, 185, 129, 0.2)"; }
+                if (modalSt) { modalSt.innerText = "🟢 सर्व्हर सुरक्षा जोडलेली आहे"; modalSt.style.color = "#15803d"; }
+                if (loginBox) loginBox.style.display = "none";
+                if (signedInBox) signedInBox.style.display = "block";
+                if (signedEmail) signedEmail.innerText = mail;
+            } else {
+                let warnMsg = firebasePermissionDenied ? "🔒 डेटाबेस लॉक आहे — कृपया Firebase लॉगिन करा!" : "🔓 Firebase Auth लॉगिन केलेले नाही (ऐच्छिक / लॉकसाठी)";
+                if (loginSt) { loginSt.innerText = warnMsg; loginSt.style.color = firebasePermissionDenied ? "#fca5a5" : "#fde68a"; }
+                if (headerBtn) { headerBtn.innerText = firebasePermissionDenied ? "🔒" : "🔓"; headerBtn.title = warnMsg; headerBtn.style.background = firebasePermissionDenied ? "rgba(239, 68, 68, 0.25)" : ""; }
+                if (modalSt) { modalSt.innerText = warnMsg; modalSt.style.color = firebasePermissionDenied ? "#dc2626" : "#d97706"; }
+                if (loginBox) loginBox.style.display = "block";
+                if (signedInBox) signedInBox.style.display = "none";
+            }
+        }
+
+        function setupFirebaseAuthListener() {
+            if (!isFirebaseAuthReady || firebaseAuthInitialized) return;
+            firebaseAuthInitialized = true;
+            try {
+                if (firebase.auth.Auth && firebase.auth.Auth.Persistence) {
+                    firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+                }
+                firebase.auth().onAuthStateChanged((user) => {
+                    let wasSignedOut = !currentFirebaseUser;
+                    currentFirebaseUser = user || null;
+                    if (user) {
+                        firebasePermissionDenied = false;
+                        authPromptShownOnce = false;
+                        if (wasSignedOut && isFirebaseReady) {
+                            allServerListeners.forEach(item => {
+                                if (!item.attached) {
+                                    item.attached = true;
+                                    originalRef(item.path).on('value', item.handler, item.errorHandler);
+                                }
+                            });
+                        }
+                        if (typeof triggerSync === 'function') triggerSync();
+                    }
+                    updateFirebaseAuthUI();
+                    if (typeof updateSyncUI === 'function') updateSyncUI();
+                });
+            } catch (e) {
+                console.warn("[Firebase Auth] Init warning:", e);
+            }
+        }
+
+        function loginFirebaseAuth() {
+            if (!isFirebaseAuthReady) { alert("⚠️ इंटरनेट चालू करून पेज रीफ्रेश करा."); return; }
+            let email = (val("fbAuthEmail") || "").trim();
+            let pass = val("fbAuthPass") || "";
+            if (!email || !pass) { alert("⚠️ कृपया Email आणि Password भरा!"); return; }
+            let btn = document.getElementById("fbAuthLoginSubmitBtn");
+            if (btn) { btn.disabled = true; btn.innerText = "⏳ लॉगिन होत आहे..."; }
+            firebase.auth().signInWithEmailAndPassword(email, pass)
+                .then((cred) => {
+                    currentFirebaseUser = cred.user;
+                    firebasePermissionDenied = false;
+                    document.getElementById("fbAuthPass").value = "";
+                    allServerListeners.forEach(item => {
+                        item.attached = true;
+                        originalRef(item.path).off('value', item.handler);
+                        originalRef(item.path).on('value', item.handler, item.errorHandler);
+                    });
+                    updateFirebaseAuthUI();
+                    if (typeof triggerSync === 'function') triggerSync();
+                    alert(`✅ Firebase लॉगिन यशस्वी! (${cred.user.email})`);
+                    closeModal('firebaseAuthModal');
+                })
+                .catch((err) => {
+                    let msg = "❌ लॉगिन अयशस्वी: ";
+                    if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') msg += "पासवर्ड किंवा ईमेल चुकीचा आहे.";
+                    else if (err.code === 'auth/user-not-found') msg += "हा ईमेल Firebase Users मध्ये नोंदवलेला नाही.";
+                    else if (err.code === 'auth/invalid-email') msg += "वैध ईमेल पत्ता टाका.";
+                    else if (err.code === 'auth/operation-not-allowed') msg += "Firebase Console मध्ये Authentication > Email/Password चालू करा.";
+                    else msg += (err.message || err.code || "Unknown error");
+                    alert(msg);
+                })
+                .finally(() => {
+                    if (btn) { btn.disabled = false; btn.innerText = "🔐 Firebase लॉगिन करा"; }
+                });
+        }
+
+        function logoutFirebaseAuth() {
+            if (!isFirebaseAuthReady) return;
+            if (!confirm("तुम्हाला या डिव्हाइसवरून Firebase खात्यातून Sign Out करायचे आहे का?")) return;
+            firebase.auth().signOut().then(() => {
+                currentFirebaseUser = null;
+                updateFirebaseAuthUI();
+                alert("✅ Firebase मधून Sign Out झाले.");
+            });
+        }
+
+        setupFirebaseAuthListener();
+        setTimeout(updateFirebaseAuthUI, 300);
 
         function loadScriptAsync(src) {
             return new Promise((resolve, reject) => {
@@ -3499,6 +3668,7 @@
             if (isFirebaseReady || isLoadingFirebaseSDK || !navigator.onLine) return;
             isLoadingFirebaseSDK = true;
             loadScriptAsync('https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js')
+                .then(() => loadScriptAsync('https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js'))
                 .then(() => loadScriptAsync('https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js'))
                 .then(() => {
                     isLoadingFirebaseSDK = false;
@@ -3506,9 +3676,12 @@
                         if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
                         originalRef = firebase.database().ref.bind(firebase.database());
                         isFirebaseReady = true;
+                        isFirebaseAuthReady = (typeof firebase.auth === 'function');
+                        setupFirebaseAuthListener();
                         attachConnectedStatusListener();
                         deferredServerListeners.forEach(item => {
-                            originalRef(item.path).on('value', item.handler);
+                            item.attached = true;
+                            originalRef(item.path).on('value', item.handler, item.errorHandler);
                         });
                         triggerSync();
                     }
@@ -3567,11 +3740,27 @@
                         lastUploadedJson[path] = null;
                         callback(snapshot);
                     };
+                    const errorHandler = (err) => {
+                        if (err && (err.code === 'PERMISSION_DENIED' || String(err).includes('permission_denied'))) {
+                            firebasePermissionDenied = true;
+                            itemRef.attached = false;
+                            updateFirebaseAuthUI();
+                            if (typeof updateSyncUI === 'function') updateSyncUI();
+                            if (!authPromptShownOnce) {
+                                authPromptShownOnce = true;
+                                openModal('firebaseAuthModal');
+                                updateFirebaseAuthUI();
+                            }
+                        }
+                    };
+                    const itemRef = { path, handler: serverHandler, errorHandler, attached: false };
+                    allServerListeners.push(itemRef);
                     if (!isFirebaseReady) {
-                        deferredServerListeners.push({ path, handler: serverHandler });
+                        deferredServerListeners.push(itemRef);
                         return;
                     }
-                    return originalOn('value', serverHandler);
+                    itemRef.attached = true;
+                    return originalOn('value', serverHandler, errorHandler);
                 }
                 return originalOn(eventType, callback);
             };
@@ -3589,7 +3778,7 @@
                 updateSyncUI();
                 return;
             }
-            if (!navigator.onLine || isSyncing) { updateSyncUI(); return; }
+            if (!navigator.onLine || isSyncing || firebasePermissionDenied) { updateSyncUI(); return; }
 
             let dirtyPaths = ALL_SYNC_PATHS.filter(p => isPathDirty(p));
 
@@ -3628,6 +3817,14 @@
                     }
                 }).catch(err => {
                     console.error("[Offline Sync] Failed to sync", p, err);
+                    if (err && (err.code === 'PERMISSION_DENIED' || String(err).includes('PERMISSION_DENIED') || String(err).includes('permission_denied'))) {
+                        firebasePermissionDenied = true;
+                        updateFirebaseAuthUI();
+                        if (!authPromptShownOnce) {
+                            authPromptShownOnce = true;
+                            openModal('firebaseAuthModal');
+                        }
+                    }
                 });
             });
 
@@ -3649,7 +3846,10 @@
 
             let dirtyCount = ALL_SYNC_PATHS.filter(p => isPathDirty(p)).length;
 
-            if (isSyncing) {
+            if (firebasePermissionDenied) {
+                el.innerHTML = `🔒 Auth हवे`;
+                el.style.background = "#dc2626";
+            } else if (isSyncing) {
                 el.innerHTML = `🔄 Syncing`;
                 el.style.background = "#3b82f6";
             } else if (dirtyCount > 0) {
