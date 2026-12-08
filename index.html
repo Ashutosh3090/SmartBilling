@@ -3208,6 +3208,8 @@
         let isFirebaseReady = (typeof firebase !== 'undefined' && typeof firebase.database === 'function');
         let isFirebaseAuthReady = (typeof firebase !== 'undefined' && typeof firebase.auth === 'function');
         let currentFirebaseUser = null;
+        let firebaseAuthStateResolved = false;
+        let pendingPinRole = null;
         let firebasePermissionDenied = false;
         let authPromptShownOnce = false;
         if (isFirebaseReady && !firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
@@ -3219,7 +3221,35 @@
         };
 
         function marathiToEnglish(t) { if (!t) return ""; const m = { 'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'tr', 'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n', 'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n', 'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm', 'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh', 'ष': 'sh', 'स': 's', 'ह': 'h', 'ळ': 'l', 'क्ष': 'ksh', 'ज्ञ': 'dny', 'ा': 'a', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ं': 'm', 'ः': 'h', 'अ': 'a', 'आ': 'a', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au', '्': '' }; let e = ""; for (let c of t) { e += m[c] || c; } return e; }
-        function verifyPin() { let p = val("loginPin"); if (p === ADMIN_PIN) { sessionStorage.setItem("isLoggedIn", "true"); sessionStorage.setItem("userRole", "admin"); currentUserRole = "admin"; unlockApp(); } else if (p === STAFF_PIN) { sessionStorage.setItem("isLoggedIn", "true"); sessionStorage.setItem("userRole", "staff"); currentUserRole = "staff"; unlockApp(); } else { alert("❌ चुकीचा पिन!"); document.getElementById("loginPin").value = ""; } }
+        function hasValidFirebaseAccess() {
+            let hasUser = !!(currentFirebaseUser || (isFirebaseAuthReady && firebase.auth && firebase.auth().currentUser));
+            if (hasUser) return true;
+            // While SDK restores persistent session on reload, allow briefly only if device verified before
+            if (isFirebaseAuthReady && !firebaseAuthStateResolved && safeLocalGet('fb_auth_verified') === 'true') return true;
+            // Offline mode: only allow if this device has previously authenticated with Firebase
+            if ((!isFirebaseAuthReady || !navigator.onLine) && safeLocalGet('fb_auth_verified') === 'true') return true;
+            return false;
+        }
+        function verifyPin() {
+            let p = val("loginPin");
+            let role = (p === ADMIN_PIN) ? "admin" : ((p === STAFF_PIN) ? "staff" : null);
+            if (!role) {
+                alert("❌ चुकीचा पिन!");
+                document.getElementById("loginPin").value = "";
+                return;
+            }
+            if (!hasValidFirebaseAccess()) {
+                pendingPinRole = role;
+                alert("🔒 नवीन डिव्हाइसवर आधी Firebase Email आणि Password ने लॉगिन करणे आवश्यक आहे!");
+                openModal('firebaseAuthModal');
+                updateFirebaseAuthUI();
+                return;
+            }
+            sessionStorage.setItem("isLoggedIn", "true");
+            sessionStorage.setItem("userRole", role);
+            currentUserRole = role;
+            unlockApp();
+        }
         function logoutApp() {
             if (confirm("तुम्हाला बाहेर पडायचे आहे का? (Logout)")) {
                 sessionStorage.removeItem("isLoggedIn");
@@ -3256,7 +3286,7 @@
             if (typeof attachConnectedStatusListener === 'function') attachConnectedStatusListener();
         }
         document.addEventListener("DOMContentLoaded", () => {
-            if (sessionStorage.getItem("isLoggedIn") === "true") { currentUserRole = sessionStorage.getItem("userRole") || "staff"; unlockApp(); }
+            if (sessionStorage.getItem("isLoggedIn") === "true" && hasValidFirebaseAccess()) { currentUserRole = sessionStorage.getItem("userRole") || "staff"; unlockApp(); }
             let now = new Date();
             let today = now.toISOString().slice(0, 10);
             let currMonth = now.toISOString().slice(0, 7);
@@ -3365,9 +3395,13 @@
 
         // --- 🌟 OFFLINE SYNC MANAGER (iOS 5MB Quota Proof + IndexedDB + Memory Fallback) 🌟 ---
         const BULKY_CACHE_KEYS = ['local_cropData', 'local_merchantData', 'local_bagData', 'local_otherFarmersData', 'local_notesData'];
+        const ARRAY_DATA_PATHS = ['cropData', 'merchantData', 'bagData', 'otherFarmersData'];
         const ALL_SYNC_PATHS = ['cropData', 'merchantData', 'bagData', 'notesData', 'farmers', 'merchants', 'bagPersons', 'hiddenFarmers', 'otherFarmersData'];
         const inMemoryDirtyPaths = new Set();
         const serverLoadedPaths = new Set();
+        const knownServerIds = { cropData: new Set(), merchantData: new Set(), bagData: new Set(), otherFarmersData: new Set() };
+        const deletedIds = { cropData: new Set(), merchantData: new Set(), bagData: new Set(), otherFarmersData: new Set() };
+        const lastInMemoryIds = { cropData: new Set(), merchantData: new Set(), bagData: new Set(), otherFarmersData: new Set() };
 
         function safeLocalGet(key) {
             try { return localStorage.getItem(key); } catch (e) { return null; }
@@ -3463,6 +3497,23 @@
         let bagDB = sanitizeData(loadLocalBackup('bagData', []));
         let otherFarmersDB = sanitizeData(loadLocalBackup('otherFarmersData', []));
 
+        function refreshLastInMemoryIds(p, arr) {
+            if (!lastInMemoryIds[p] || !Array.isArray(arr)) return;
+            lastInMemoryIds[p] = new Set(arr.filter(e => e && e.id).map(e => e.id));
+        }
+        refreshLastInMemoryIds('cropData', cropDataDB);
+        refreshLastInMemoryIds('merchantData', merchantDB);
+        refreshLastInMemoryIds('bagData', bagDB);
+        refreshLastInMemoryIds('otherFarmersData', otherFarmersDB);
+        ARRAY_DATA_PATHS.forEach(p => {
+            try {
+                let kRaw = safeLocalGet('known_ids_' + p);
+                if (kRaw) JSON.parse(kRaw).forEach(id => knownServerIds[p].add(id));
+                let dRaw = safeLocalGet('del_ids_' + p);
+                if (dRaw) JSON.parse(dRaw).forEach(id => deletedIds[p].add(id));
+            } catch (e) { }
+        });
+
         // Seed initial dirty flags from localStorage in case offline changes were saved earlier
         ALL_SYNC_PATHS.forEach(p => {
             if (safeLocalGet('dirty_' + p) === 'true') inMemoryDirtyPaths.add(p);
@@ -3479,7 +3530,9 @@
                 if (dirtyVersion[path]) return; // Never overwrite newer in-session edits
                 const val = kv['local_' + path];
                 if (val && (!serverLoadedPaths.has(path) || inMemoryDirtyPaths.has(path))) {
-                    setter(sanitizeIt ? sanitizeData(val) : safeArray(val));
+                    let cleanVal = sanitizeIt ? sanitizeData(val) : safeArray(val);
+                    setter(cleanVal);
+                    if (ARRAY_DATA_PATHS.includes(path)) refreshLastInMemoryIds(path, cleanVal);
                     hydratedAny = true;
                 }
             };
@@ -3581,9 +3634,11 @@
                     firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
                 }
                 firebase.auth().onAuthStateChanged((user) => {
+                    firebaseAuthStateResolved = true;
                     let wasSignedOut = !currentFirebaseUser;
                     currentFirebaseUser = user || null;
                     if (user) {
+                        safeLocalSet('fb_auth_verified', 'true');
                         firebasePermissionDenied = false;
                         authPromptShownOnce = false;
                         if (wasSignedOut && isFirebaseReady) {
@@ -3595,6 +3650,14 @@
                             });
                         }
                         if (typeof triggerSync === 'function') triggerSync();
+                    } else {
+                        safeLocalRemove('fb_auth_verified');
+                        if (navigator.onLine && document.getElementById("appContent") && document.getElementById("appContent").style.display === "block") {
+                            sessionStorage.removeItem("isLoggedIn");
+                            sessionStorage.removeItem("userRole");
+                            document.getElementById("appContent").style.display = "none";
+                            document.getElementById("loginScreen").style.display = "flex";
+                        }
                     }
                     updateFirebaseAuthUI();
                     if (typeof updateSyncUI === 'function') updateSyncUI();
@@ -3614,6 +3677,8 @@
             firebase.auth().signInWithEmailAndPassword(email, pass)
                 .then((cred) => {
                     currentFirebaseUser = cred.user;
+                    firebaseAuthStateResolved = true;
+                    safeLocalSet('fb_auth_verified', 'true');
                     firebasePermissionDenied = false;
                     document.getElementById("fbAuthPass").value = "";
                     allServerListeners.forEach(item => {
@@ -3625,6 +3690,13 @@
                     if (typeof triggerSync === 'function') triggerSync();
                     alert(`✅ Firebase लॉगिन यशस्वी! (${cred.user.email})`);
                     closeModal('firebaseAuthModal');
+                    if (pendingPinRole) {
+                        sessionStorage.setItem("isLoggedIn", "true");
+                        sessionStorage.setItem("userRole", pendingPinRole);
+                        currentUserRole = pendingPinRole;
+                        pendingPinRole = null;
+                        unlockApp();
+                    }
                 })
                 .catch((err) => {
                     let msg = "❌ लॉगिन अयशस्वी: ";
@@ -3645,7 +3717,13 @@
             if (!confirm("तुम्हाला या डिव्हाइसवरून Firebase खात्यातून Sign Out करायचे आहे का?")) return;
             firebase.auth().signOut().then(() => {
                 currentFirebaseUser = null;
+                safeLocalRemove('fb_auth_verified');
+                sessionStorage.removeItem("isLoggedIn");
+                sessionStorage.removeItem("userRole");
                 updateFirebaseAuthUI();
+                closeModal('firebaseAuthModal');
+                if (document.getElementById("appContent")) document.getElementById("appContent").style.display = "none";
+                if (document.getElementById("loginScreen")) document.getElementById("loginScreen").style.display = "flex";
                 alert("✅ Firebase मधून Sign Out झाले.");
             });
         }
@@ -3700,11 +3778,62 @@
             return inMemoryDirtyPaths.has(path) || safeLocalGet('dirty_' + path) === 'true';
         }
 
+        function persistIdTracking(p) {
+            if (!ARRAY_DATA_PATHS.includes(p)) return;
+            try {
+                let kArr = Array.from(knownServerIds[p]).slice(-5000);
+                safeLocalSet('known_ids_' + p, JSON.stringify(kArr));
+                idbPut('known_ids_' + p, kArr);
+                let dArr = Array.from(deletedIds[p]).slice(-1000);
+                safeLocalSet('del_ids_' + p, JSON.stringify(dArr));
+                idbPut('del_ids_' + p, dArr);
+            } catch (e) { }
+        }
+
+        function mergeUnsyncedLocalEntries(path, serverArr) {
+            if (!ARRAY_DATA_PATHS.includes(path)) return { merged: serverArr, hadLocalOnly: false };
+            let localArr = getLiveMemoryData(path) || [];
+            let serverIdSet = new Set();
+            let serverMaxId = 0;
+            serverArr.forEach(e => {
+                if (e && e.id) {
+                    serverIdSet.add(e.id);
+                    if (Number(e.id) > serverMaxId) serverMaxId = Number(e.id);
+                }
+            });
+            let hadLocalOnly = false;
+            let merged = [...serverArr];
+            let hasKnown = knownServerIds[path] && knownServerIds[path].size > 0;
+            localArr.forEach(e => {
+                if (!e || !e.id || serverIdSet.has(e.id)) return;
+                if (deletedIds[path] && deletedIds[path].has(e.id)) return;
+                let isUnsyncedLocal = hasKnown ? !knownServerIds[path].has(e.id) : (Number(e.id) > serverMaxId);
+                if (isUnsyncedLocal) {
+                    merged.push(e);
+                    serverIdSet.add(e.id);
+                    hadLocalOnly = true;
+                }
+            });
+            // Record server IDs as known after preserving unsynced locals
+            serverArr.forEach(e => { if (e && e.id) knownServerIds[path].add(e.id); });
+            persistIdTracking(path);
+            return { merged, hadLocalOnly };
+        }
+
         database.ref = function (path) {
             const r = originalRef(path);
 
             // 1. Override .set() to save locally (IndexedDB + memory + safe localStorage) and queue sync
             r.set = function (data) {
+                if (ARRAY_DATA_PATHS.includes(path) && Array.isArray(data)) {
+                    let newIdSet = new Set(data.filter(e => e && e.id).map(e => e.id));
+                    lastInMemoryIds[path].forEach(oldId => {
+                        if (!newIdSet.has(oldId)) deletedIds[path].add(oldId);
+                    });
+                    newIdSet.forEach(id => deletedIds[path].delete(id));
+                    lastInMemoryIds[path] = newIdSet;
+                    persistIdTracking(path);
+                }
                 dirtyVersion[path] = (dirtyVersion[path] || 0) + 1;
                 inMemoryDirtyPaths.add(path);
                 idbPut('dirty_' + path, true);
@@ -3721,7 +3850,7 @@
                 if (eventType === 'value') {
                     let hasLocalCache = false;
                     let raw = safeLocalGet('local_' + path);
-                    if (raw) { try { let parsed = JSON.parse(raw); if (parsed) { hasLocalCache = true; callback({ exists: () => true, val: () => parsed }); } } catch (e) { } }
+                    if (raw) { try { let parsed = JSON.parse(raw); if (parsed) { hasLocalCache = true; callback({ exists: () => true, val: () => parsed, _isLocalCache: true }); } } catch (e) { } }
                     const serverHandler = (snapshot) => {
                         serverLoadedPaths.add(path);
                         if (isPathDirty(path)) {
@@ -3738,6 +3867,22 @@
                         }
                         hasLocalCache = true;
                         lastUploadedJson[path] = null;
+                        if (ARRAY_DATA_PATHS.includes(path)) {
+                            let serverSanitized = sanitizeData(snapshot.val());
+                            let res = mergeUnsyncedLocalEntries(path, serverSanitized);
+                            if (res.hadLocalOnly) {
+                                console.warn(`[Smart Merge] Preserved unsynced local entries for ${path} and re-queued sync.`);
+                                refreshLastInMemoryIds(path, res.merged);
+                                dirtyVersion[path] = (dirtyVersion[path] || 0) + 1;
+                                inMemoryDirtyPaths.add(path);
+                                idbPut('dirty_' + path, true);
+                                safeLocalSet('dirty_' + path, 'true');
+                                callback({ exists: () => true, val: () => res.merged, _isLocalCache: false });
+                                scheduleTriggerSync();
+                                return;
+                            }
+                            refreshLastInMemoryIds(path, serverSanitized);
+                        }
                         callback(snapshot);
                     };
                     const errorHandler = (err) => {
@@ -3805,17 +3950,56 @@
                     idbDel('dirty_' + p);
                     return Promise.resolve();
                 }
-                // Use original reference to bypass the overridden .set()
-                return originalRef(p).set(localData).then(() => {
-                    if ((dirtyVersion[p] || 0) === verAtStart) {
-                        lastUploadedJson[p] = rawStr;
-                        inMemoryDirtyPaths.delete(p);
-                        safeLocalRemove('dirty_' + p);
-                        idbDel('dirty_' + p);
-                    } else {
-                        needsFollowupSync = true;
-                    }
-                }).catch(err => {
+                // Smart Merge before pushing array paths so another device's newer server rows are never overwritten
+                const doUpload = (dataToPush) => {
+                    let pushStr = "";
+                    try { pushStr = JSON.stringify(dataToPush); } catch (e) { pushStr = rawStr; }
+                    return originalRef(p).set(dataToPush).then(() => {
+                        if (ARRAY_DATA_PATHS.includes(p) && Array.isArray(dataToPush)) {
+                            dataToPush.forEach(e => { if (e && e.id) knownServerIds[p].add(e.id); });
+                            deletedIds[p].clear();
+                            persistIdTracking(p);
+                        }
+                        if ((dirtyVersion[p] || 0) === verAtStart) {
+                            lastUploadedJson[p] = pushStr;
+                            inMemoryDirtyPaths.delete(p);
+                            safeLocalRemove('dirty_' + p);
+                            idbDel('dirty_' + p);
+                        } else {
+                            needsFollowupSync = true;
+                        }
+                    });
+                };
+
+                const refObj = originalRef(p);
+                let uploadPromise;
+                if (ARRAY_DATA_PATHS.includes(p) && Array.isArray(localData) && typeof refObj.once === 'function') {
+                    uploadPromise = refObj.once('value').then(snap => {
+                        let serverRaw = snap && snap.exists() ? snap.val() : [];
+                        let serverArr = sanitizeData(serverRaw);
+                        let localIdSet = new Set(localData.filter(e => e && e.id).map(e => e.id));
+                        let mergedPush = [...localData];
+                        serverArr.forEach(se => {
+                            if (se && se.id && !localIdSet.has(se.id) && !deletedIds[p].has(se.id)) {
+                                mergedPush.push(se);
+                                localIdSet.add(se.id);
+                            }
+                        });
+                        if (mergedPush.length !== localData.length) {
+                            if (p === 'cropData') cropDataDB = mergedPush;
+                            else if (p === 'merchantData') merchantDB = mergedPush;
+                            else if (p === 'bagData') bagDB = mergedPush;
+                            else if (p === 'otherFarmersData') otherFarmersDB = mergedPush;
+                            refreshLastInMemoryIds(p, mergedPush);
+                            saveCacheData(p, mergedPush);
+                        }
+                        return doUpload(mergedPush);
+                    });
+                } else {
+                    uploadPromise = doUpload(localData);
+                }
+
+                return uploadPromise.catch(err => {
                     console.error("[Offline Sync] Failed to sync", p, err);
                     if (err && (err.code === 'PERMISSION_DENIED' || String(err).includes('PERMISSION_DENIED') || String(err).includes('permission_denied'))) {
                         firebasePermissionDenied = true;
@@ -3978,7 +4162,7 @@
                     }
                 }
             }
-            if (needsUpdate) {
+            if (needsUpdate && !s._isLocalCache) {
                 console.log("[CropData] Persisting 0/5 rounded totals permanently to Firebase...");
                 database.ref('cropData').set(cropDataDB);
             }
@@ -4000,7 +4184,7 @@
                     }
                 }
             }
-            if (needsUpdate) {
+            if (needsUpdate && !s._isLocalCache) {
                 console.log("[MerchantData] Persisting 0/5 rounded totals permanently to Firebase...");
                 database.ref('merchantData').set(merchantDB);
             }
@@ -4030,7 +4214,7 @@
                     }
                 }
             }
-            if (needsUpdate) {
+            if (needsUpdate && !s._isLocalCache) {
                 database.ref('bagData').set(bagDB);
             }
             loadBagPersonList();
@@ -4052,7 +4236,7 @@
                         }
                     }
                 }
-                if (needsUpdate) {
+                if (needsUpdate && !s._isLocalCache) {
                     database.ref('otherFarmersData').set(otherFarmersDB);
                 }
             } else {
