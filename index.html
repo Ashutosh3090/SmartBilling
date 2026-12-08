@@ -1319,6 +1319,8 @@
                     <div class="app-header-controls">
                         <span id="headerRoleBadge" class="header-pill-badge role-badge">👑 मालक</span>
                         <span id="headerSyncBadge" class="header-pill-badge online-badge">🟢 ऑनलाइन</span>
+                        <button id="headerDevicesBtn" class="header-icon-btn" style="display:none;" title="लॉगिन डिव्हाइसेस व Remote Logout"
+                            onclick="openDevicesModal()">📱</button>
                         <button id="firebaseAuthBtn" class="header-icon-btn" title="Firebase सुरक्षा लॉक (Auth)"
                             onclick="openModal('firebaseAuthModal'); updateFirebaseAuthUI();">🔐</button>
                         <button class="header-icon-btn" title="रिफ्रेश करा"
@@ -3117,7 +3119,6 @@
             </div>
         </div>
     </div>
-    </div>
 
 
     <div id="recentJamaModal" class="modal no-print">
@@ -3201,6 +3202,21 @@
             </div>
         </div>
     </div>
+
+    <div id="devicesModal" class="modal no-print">
+        <div class="modal-content" style="max-width: 560px;">
+            <div class="close-icon" onclick="closeModal('devicesModal')">✕</div>
+            <h3 style="color: #4f46e5; margin-bottom: 4px;">📱 लॉगिन असलेली डिव्हाइसेस</h3>
+            <p style="text-align:center; font-size:12px; color:#64748b; margin-bottom:12px;">हे अ‍ॅप कुठे-कुठे उघडलेले/लॉगिन आहे ते पहा आणि एका क्लिकने दुसरे डिव्हाइस लॉगआउट करा.</p>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#eef2ff; border:1px solid #c7d2fe; padding:8px 12px; border-radius:10px; margin-bottom:12px; flex-wrap:wrap;">
+                <span id="myDeviceBannerLabel" style="font-size:12px; font-weight:800; color:#3730a3;">📱 हे डिव्हाइस: ---</span>
+                <button type="button" class="small-btn bg-gradient-blue" style="padding:4px 10px; font-size:11.5px;" onclick="renameMyDevice()">✏️ डिव्हाइसला नाव द्या</button>
+            </div>
+            <div id="devicesListBody" style="max-height: 55vh; overflow-y: auto; display:flex; flex-direction:column; gap:8px;">
+                <div style="text-align:center; padding:20px; color:#94a3b8; font-weight:600;">डिव्हाइसेस लोड होत आहेत...</div>
+            </div>
+        </div>
+    </div>
     <script>
         const val = id => document.getElementById(id) ? document.getElementById(id).value : "";
         const ADMIN_PIN = "1504"; const STAFF_PIN = "2000"; let currentUserRole = "staff";
@@ -3212,6 +3228,15 @@
         let pendingPinRole = null;
         let firebasePermissionDenied = false;
         let authPromptShownOnce = false;
+        let serverTimeOffsetMs = 0;
+        let serverTimeOffsetWatchAttached = false;
+        function getServerNow() { return Date.now() + (serverTimeOffsetMs || 0); }
+        function escAttrArg(s) {
+            return String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+        }
+        function escHtml(s) {
+            return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
         if (isFirebaseReady && !firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
         const database = isFirebaseReady ? firebase.database() : {
             ref: () => ({
@@ -3263,9 +3288,11 @@
             document.getElementById("syncStatus").style.display = "block";
 
             let roleBadge = document.getElementById("headerRoleBadge");
+            let devBtn = document.getElementById("headerDevicesBtn");
             if (currentUserRole === "staff") {
                 document.getElementById("mainAppTitle").innerText = "✨ Smart Billing (Staff Mode)";
                 document.getElementById("syncStatus").innerText = "🟡 Staff Active";
+                if (devBtn) devBtn.style.display = "none";
                 if (roleBadge) {
                     roleBadge.innerText = "👤 कर्मचारी";
                     roleBadge.style.background = "rgba(245, 158, 11, 0.15)";
@@ -3274,6 +3301,7 @@
                 }
             } else {
                 document.getElementById("mainAppTitle").innerText = "✨ Smart Billing Hub";
+                if (devBtn) devBtn.style.display = "inline-flex";
                 if (roleBadge) {
                     roleBadge.innerText = "👑 मालक";
                     roleBadge.style.background = "rgba(99, 102, 241, 0.15)";
@@ -3284,6 +3312,8 @@
             updateAlertBadge();
             updateDashboard();
             if (typeof attachConnectedStatusListener === 'function') attachConnectedStatusListener();
+            if (typeof startDeviceSelfWatch === 'function') startDeviceSelfWatch();
+            if (typeof registerActiveDevice === 'function') registerActiveDevice();
         }
         document.addEventListener("DOMContentLoaded", () => {
             if (sessionStorage.getItem("isLoggedIn") === "true" && hasValidFirebaseAccess()) { currentUserRole = sessionStorage.getItem("userRole") || "staff"; unlockApp(); }
@@ -3329,6 +3359,14 @@
                     if (hSync) { hSync.innerText = "🟡 कर्मचारी"; hSync.className = "badge"; }
                 }
             });
+            if (!serverTimeOffsetWatchAttached) {
+                serverTimeOffsetWatchAttached = true;
+                try {
+                    firebase.database().ref(".info/serverTimeOffset").on("value", (snap) => {
+                        serverTimeOffsetMs = Number(snap && snap.val()) || 0;
+                    });
+                } catch (e) { serverTimeOffsetWatchAttached = false; }
+            }
         }
         attachConnectedStatusListener();
 
@@ -3522,6 +3560,10 @@
         // Hydrate from IndexedDB asynchronously (handles cases where iPhone localStorage exceeded 5MB)
         idbGetAll().then(kv => {
             if (!kv || typeof kv !== 'object') return;
+            if (!safeLocalGet('smart_device_id') && kv['smart_device_id']) {
+                cachedDeviceId = kv['smart_device_id'];
+                safeLocalSet('smart_device_id', kv['smart_device_id']);
+            }
             let hydratedAny = false;
             ALL_SYNC_PATHS.forEach(p => {
                 if (kv['dirty_' + p] === true) inMemoryDirtyPaths.add(p);
@@ -3639,6 +3681,7 @@
                     currentFirebaseUser = user || null;
                     if (user) {
                         safeLocalSet('fb_auth_verified', 'true');
+                        if (!safeLocalGet('smart_auth_at')) safeLocalSet('smart_auth_at', String(Date.now()));
                         firebasePermissionDenied = false;
                         authPromptShownOnce = false;
                         if (wasSignedOut && isFirebaseReady) {
@@ -3649,6 +3692,8 @@
                                 }
                             });
                         }
+                        if (typeof startDeviceSelfWatch === 'function') startDeviceSelfWatch();
+                        if (typeof registerActiveDevice === 'function') registerActiveDevice();
                         if (typeof triggerSync === 'function') triggerSync();
                     } else {
                         safeLocalRemove('fb_auth_verified');
@@ -3678,7 +3723,10 @@
                 .then((cred) => {
                     currentFirebaseUser = cred.user;
                     firebaseAuthStateResolved = true;
+                    let authNow = getServerNow();
+                    getMySessionToken(true);
                     safeLocalSet('fb_auth_verified', 'true');
+                    safeLocalSet('smart_auth_at', String(authNow));
                     firebasePermissionDenied = false;
                     document.getElementById("fbAuthPass").value = "";
                     allServerListeners.forEach(item => {
@@ -3686,6 +3734,13 @@
                         originalRef(item.path).off('value', item.handler);
                         originalRef(item.path).on('value', item.handler, item.errorHandler);
                     });
+                    if (typeof registerActiveDevice === 'function') {
+                        Promise.resolve(registerActiveDevice(true)).finally(() => {
+                            if (typeof startDeviceSelfWatch === 'function') startDeviceSelfWatch();
+                        });
+                    } else if (typeof startDeviceSelfWatch === 'function') {
+                        startDeviceSelfWatch();
+                    }
                     updateFirebaseAuthUI();
                     if (typeof triggerSync === 'function') triggerSync();
                     alert(`✅ Firebase लॉगिन यशस्वी! (${cred.user.email})`);
@@ -3761,6 +3816,8 @@
                             item.attached = true;
                             originalRef(item.path).on('value', item.handler, item.errorHandler);
                         });
+                        if (typeof startDeviceSelfWatch === 'function') startDeviceSelfWatch();
+                        if (typeof registerActiveDevice === 'function') registerActiveDevice();
                         triggerSync();
                     }
                 })
@@ -4022,7 +4079,308 @@
         setInterval(triggerSync, 5000);
         window.addEventListener('online', triggerSync);
         window.addEventListener('offline', updateSyncUI);
-        document.addEventListener('visibilitychange', () => { if (!document.hidden) triggerSync(); });
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                triggerSync();
+                if (typeof registerActiveDevice === 'function') registerActiveDevice();
+            }
+        });
+
+        // --- 🌟 ACTIVE DEVICES & REMOTE LOGOUT MANAGER 🌟 ---
+        let cachedDeviceId = null;
+        let cachedSessionToken = null;
+        let deviceSelfWatchAttached = false;
+        let remoteLogoutInProgress = false;
+        let devicesModalWatchAttached = false;
+
+        function getMySessionToken(forceNew = false) {
+            if (!forceNew && cachedSessionToken) return cachedSessionToken;
+            let tok = !forceNew ? safeLocalGet('smart_session_token') : null;
+            if (!tok) {
+                tok = 'sess_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+                safeLocalSet('smart_session_token', tok);
+            }
+            cachedSessionToken = tok;
+            return tok;
+        }
+
+        function getOrCreateDeviceId() {
+            if (cachedDeviceId) return cachedDeviceId;
+            let id = safeLocalGet('smart_device_id');
+            if (!id) {
+                id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+                safeLocalSet('smart_device_id', id);
+                idbPut('smart_device_id', id);
+            }
+            cachedDeviceId = id;
+            return id;
+        }
+
+        function getDeviceLabelInfo() {
+            let ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+            let device = '🖥️ Device';
+            if (/iPhone/i.test(ua)) device = '📱 iPhone';
+            else if (/iPad/i.test(ua)) device = '📱 iPad';
+            else if (/Android/i.test(ua)) device = '📱 Android';
+            else if (/Macintosh|Mac OS/i.test(ua)) device = '💻 Mac';
+            else if (/Windows/i.test(ua)) device = '💻 Windows PC';
+
+            let browser = 'Browser';
+            if (/CriOS|Chrome/i.test(ua) && !/Edg/i.test(ua)) browser = 'Chrome';
+            else if (/Edg/i.test(ua)) browser = 'Edge';
+            else if (/FxiOS|Firefox/i.test(ua)) browser = 'Firefox';
+            else if (/Safari/i.test(ua)) browser = 'Safari';
+
+            let nick = safeLocalGet('smart_device_nickname') || '';
+            return { defaultLabel: `${device} (${browser})`, nickname: nick };
+        }
+
+        function getMySessionAuthAt() {
+            let v = safeLocalGet('smart_auth_at');
+            if (!v) {
+                v = String(getServerNow());
+                safeLocalSet('smart_auth_at', v);
+            }
+            return Number(v) || 0;
+        }
+
+        function registerActiveDevice(resetForceLogout = false) {
+            if (!isFirebaseReady || firebasePermissionDenied || !hasValidFirebaseAccess() || remoteLogoutInProgress) return Promise.resolve();
+            try {
+                let myId = getOrCreateDeviceId();
+                let info = getDeviceLabelInfo();
+                let user = currentFirebaseUser || (isFirebaseAuthReady && firebase.auth && firebase.auth().currentUser ? firebase.auth().currentUser : null);
+                let mail = user ? (user.email || '') : '';
+                let isUnlocked = (sessionStorage.getItem('isLoggedIn') === 'true');
+                let now = getServerNow();
+                let payload = {
+                    deviceId: myId,
+                    sessionToken: getMySessionToken(),
+                    label: info.defaultLabel,
+                    nickname: info.nickname,
+                    role: isUnlocked ? currentUserRole : 'locked',
+                    email: mail,
+                    online: true,
+                    lastActive: now,
+                    loggedInAt: getMySessionAuthAt()
+                };
+                if (resetForceLogout) {
+                    payload.forceLogoutAt = 0;
+                    payload.revokedToken = '';
+                }
+
+                let devRef = originalRef('activeDevices/' + myId);
+                let p = Promise.resolve();
+                if (typeof devRef.update === 'function') {
+                    p = devRef.update(payload).catch(() => {});
+                } else if (typeof devRef.set === 'function') {
+                    p = devRef.set(payload).catch(() => {});
+                }
+                if (typeof devRef.onDisconnect === 'function') {
+                    try { devRef.onDisconnect().update({ online: false, lastActive: now }); } catch (e) { }
+                }
+                return p;
+            } catch (e) { return Promise.resolve(); }
+        }
+
+        function performRemoteLogout() {
+            if (remoteLogoutInProgress) return;
+            remoteLogoutInProgress = true;
+            let myId = getOrCreateDeviceId();
+            try {
+                if (isFirebaseReady) {
+                    let devRef = originalRef('activeDevices/' + myId);
+                    if (typeof devRef.update === 'function') {
+                        devRef.update({ online: false, role: 'logged_out', lastActive: getServerNow() }).catch(() => {});
+                    }
+                }
+            } catch (e) { }
+            safeLocalRemove('fb_auth_verified');
+            safeLocalRemove('smart_auth_at');
+            safeLocalRemove('smart_session_token');
+            cachedSessionToken = null;
+            sessionStorage.removeItem('isLoggedIn');
+            sessionStorage.removeItem('userRole');
+            currentFirebaseUser = null;
+            pendingPinRole = null;
+            if (isFirebaseAuthReady && firebase.auth) {
+                try { firebase.auth().signOut().catch(() => {}); } catch (e) { }
+            }
+            document.querySelectorAll('.modal.show').forEach(m => closeModal(m.id));
+            if (document.getElementById('appContent')) document.getElementById('appContent').style.display = 'none';
+            if (document.getElementById('loginScreen')) document.getElementById('loginScreen').style.display = 'flex';
+            if (document.getElementById('loginPin')) document.getElementById('loginPin').value = '';
+            updateFirebaseAuthUI();
+            alert("🔒 मालकाने या डिव्हाइसचे लॉगिन बंद (Remote Logout) केले आहे! पुन्हा प्रवेशासाठी Firebase Email आणि Password आवश्यक आहे.");
+            setTimeout(() => { remoteLogoutInProgress = false; }, 1000);
+        }
+
+        function startDeviceSelfWatch() {
+            if (!isFirebaseReady || deviceSelfWatchAttached || !hasValidFirebaseAccess()) return;
+            deviceSelfWatchAttached = true;
+            let myId = getOrCreateDeviceId();
+            try {
+                originalRef('activeDevices/' + myId).on('value', (snap) => {
+                    if (!snap || !snap.exists()) return;
+                    let d = snap.val();
+                    if (!d) return;
+                    let myTok = getMySessionToken();
+                    let tokenRevoked = Boolean(d.revokedToken && d.revokedToken === myTok);
+                    let timeRevoked = Boolean(!d.revokedToken && d.forceLogoutAt && Number(d.forceLogoutAt) > getMySessionAuthAt());
+                    if (tokenRevoked || timeRevoked) {
+                        performRemoteLogout();
+                    }
+                });
+            } catch (e) { deviceSelfWatchAttached = false; }
+        }
+
+        function formatDeviceTime(ts) {
+            if (!ts) return '-';
+            let d = new Date(Number(ts));
+            if (isNaN(d.getTime())) return '-';
+            let dd = String(d.getDate()).padStart(2, '0');
+            let mm = String(d.getMonth() + 1).padStart(2, '0');
+            let hh = String(d.getHours()).padStart(2, '0');
+            let mi = String(d.getMinutes()).padStart(2, '0');
+            return `${dd}/${mm} ${hh}:${mi}`;
+        }
+
+        function renameMyDevice() {
+            let info = getDeviceLabelInfo();
+            let curr = info.nickname || info.defaultLabel;
+            let n = prompt("या डिव्हाइसला ओळखण्यासाठी नाव द्या (उदा. माझा iPhone, दुकान PC):", curr);
+            if (n !== null && n.trim() !== "") {
+                safeLocalSet('smart_device_nickname', n.trim());
+                registerActiveDevice();
+                let bannerEl = document.getElementById('myDeviceBannerLabel');
+                if (bannerEl) bannerEl.innerText = `📱 हे डिव्हाइस: ${n.trim()} (${info.defaultLabel})`;
+                if (document.getElementById('devicesModal') && document.getElementById('devicesModal').classList.contains('show')) {
+                    openDevicesModal();
+                }
+            }
+        }
+
+        function renderDevicesList(devicesObj) {
+            let box = document.getElementById('devicesListBody');
+            if (!box) return;
+            let myId = getOrCreateDeviceId();
+            let arr = [];
+            if (devicesObj && typeof devicesObj === 'object') {
+                Object.keys(devicesObj).forEach(k => {
+                    if (devicesObj[k] && typeof devicesObj[k] === 'object') {
+                        arr.push({ ...devicesObj[k], deviceId: devicesObj[k].deviceId || k });
+                    }
+                });
+            }
+            if (arr.length === 0) {
+                box.innerHTML = `<div style="text-align:center; padding:25px; color:#94a3b8; font-weight:600;">अद्याप कोणतेही डिव्हाइस नोंदवलेले नाही.</div>`;
+                return;
+            }
+            arr.sort((a, b) => {
+                if ((a.online ? 1 : 0) !== (b.online ? 1 : 0)) return (b.online ? 1 : 0) - (a.online ? 1 : 0);
+                return (Number(b.lastActive) || 0) - (Number(a.lastActive) || 0);
+            });
+
+            let html = '';
+            arr.forEach(d => {
+                let isMe = (d.deviceId === myId);
+                let title = d.nickname ? `${escHtml(d.nickname)} <span style="font-size:11px; color:#64748b; font-weight:600;">(${escHtml(d.label || 'Device')})</span>` : escHtml(d.label || 'Device');
+                let meBadge = isMe ? `<span style="background:#dbeafe; color:#1d4ed8; font-size:10px; font-weight:800; padding:2px 6px; border-radius:6px; margin-left:4px;">हे डिव्हाइस</span>` : '';
+                let isRevoked = Boolean((d.revokedToken && d.sessionToken && d.revokedToken === d.sessionToken) || (!d.revokedToken && d.forceLogoutAt && Number(d.forceLogoutAt) > (Number(d.loggedInAt) || 0)));
+                let statusHtml = isRevoked
+                    ? `<span style="color:#dc2626; font-weight:800; font-size:11.5px;">🔒 लॉगआउट केलेले</span>`
+                    : (d.online
+                        ? `<span style="color:#059669; font-weight:800; font-size:11.5px;">🟢 आत्ता ऑनलाईन</span>`
+                        : `<span style="color:#64748b; font-weight:700; font-size:11.5px;">⚪ शेवटचा वापर: ${formatDeviceTime(d.lastActive)}</span>`);
+
+                let roleText = d.role === 'admin' ? '👑 मालक' : (d.role === 'staff' ? '👤 कर्मचारी' : (d.role === 'logged_out' ? '🚪 बंद' : '🔒 लॉक'));
+                let escId = escAttrArg(d.deviceId);
+                let escLabel = escAttrArg(d.nickname || d.label || 'Device');
+                let escTok = escAttrArg(d.sessionToken || '');
+
+                let actionBtns = '';
+                if (!isMe && !isRevoked) {
+                    actionBtns += `<button type="button" class="small-btn" style="background:linear-gradient(135deg,#ef4444,#dc2626); color:#fff; padding:5px 10px; font-size:11.5px;" onclick="remoteLogoutDevice('${escId}', '${escLabel}', '${escTok}')">🚪 Logout करा</button>`;
+                }
+                if (!isMe) {
+                    actionBtns += `<button type="button" class="small-btn" style="background:#e2e8f0; color:#475569; padding:5px 8px; font-size:11.5px;" onclick="removeDeviceRecord('${escId}')" title="यादीतून काढा">🗑️</button>`;
+                }
+
+                html += `<div style="background:${isMe ? '#f8fafc' : '#fff'}; border:1.5px solid ${isMe ? '#c7d2fe' : '#e2e8f0'}; border-radius:12px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <div style="flex:1; min-width:190px;">
+                        <div style="font-size:14px; font-weight:800; color:#1e293b;">${title}${meBadge}</div>
+                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:3px;">
+                            ${statusHtml}
+                            <span style="font-size:11px; font-weight:700; color:#475569; background:#f1f5f9; padding:1px 6px; border-radius:5px;">${roleText}</span>
+                            ${d.email ? `<span style="font-size:11px; color:#64748b;">📧 ${escHtml(d.email)}</span>` : ''}
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:6px; align-items:center;">${actionBtns}</div>
+                </div>`;
+            });
+            box.innerHTML = html;
+        }
+
+        function openDevicesModal() {
+            if (currentUserRole !== 'admin') { alert("❌ हे फक्त मालक पाहू शकतात!"); return; }
+            let info = getDeviceLabelInfo();
+            let bannerEl = document.getElementById('myDeviceBannerLabel');
+            if (bannerEl) bannerEl.innerText = `📱 हे डिव्हाइस: ${info.nickname ? info.nickname + ' (' + info.defaultLabel + ')' : info.defaultLabel}`;
+            openModal('devicesModal');
+            registerActiveDevice();
+            if (!isFirebaseReady) {
+                let box = document.getElementById('devicesListBody');
+                if (box) box.innerHTML = `<div style="text-align:center; padding:20px; color:#64748b; font-weight:600;">📴 ऑफलाइन मोडमध्ये डिव्हाइस यादी उपलब्ध नाही.</div>`;
+                return;
+            }
+            if (!devicesModalWatchAttached) {
+                devicesModalWatchAttached = true;
+                try {
+                    originalRef('activeDevices').on('value', (snap) => {
+                        let dm = document.getElementById('devicesModal');
+                        if (dm && (dm.classList.contains('show') || dm.style.display === 'block')) {
+                            renderDevicesList(snap && snap.exists() ? snap.val() : {});
+                        }
+                    });
+                } catch (e) { devicesModalWatchAttached = false; }
+            } else if (typeof originalRef('activeDevices').once === 'function') {
+                originalRef('activeDevices').once('value').then(snap => {
+                    renderDevicesList(snap && snap.exists() ? snap.val() : {});
+                }).catch(() => {});
+            }
+        }
+
+        function remoteLogoutDevice(targetId, label, targetToken) {
+            if (currentUserRole !== 'admin') { alert("❌ हे फक्त मालक करू शकतात!"); return; }
+            if (!isFirebaseReady) { alert("⚠️ इंटरनेट चालू असणे आवश्यक आहे."); return; }
+            if (!confirm(`⚠️ तुम्हाला '${label}' या डिव्हाइसवरील लॉगिन बंद (Remote Logout) करायचे आहे का?\n\nत्या डिव्हाइसला पुन्हा Firebase Email व Password टाकल्याशिवाय अ‍ॅप उघडता येणार नाही.`)) return;
+            let targetRef = originalRef('activeDevices/' + targetId);
+            let patch = { forceLogoutAt: getServerNow(), revokedToken: targetToken || '', online: false, role: 'logged_out' };
+            let p = (typeof targetRef.update === 'function') ? targetRef.update(patch) : targetRef.set(patch);
+            Promise.resolve(p).then(() => {
+                alert(`✅ '${label}' ला Remote Logout केले आहे!`);
+            }).catch(err => {
+                alert("❌ त्रुटी: " + (err && err.message ? err.message : err));
+            });
+        }
+
+        function removeDeviceRecord(targetId) {
+            if (currentUserRole !== 'admin' || !isFirebaseReady) return;
+            if (!confirm("हे डिव्हाइस यादीतून काढायचे आहे का?")) return;
+            let targetRef = originalRef('activeDevices/' + targetId);
+            if (typeof targetRef.remove === 'function') {
+                targetRef.remove().catch(() => {});
+            } else if (typeof targetRef.set === 'function') {
+                targetRef.set(null).catch(() => {});
+            }
+        }
+
+        setInterval(() => {
+            if (isFirebaseReady && sessionStorage.getItem('isLoggedIn') === 'true' && typeof document !== 'undefined' && !document.hidden) {
+                registerActiveDevice();
+            }
+        }, 60000);
+        // --- 🌟 END ACTIVE DEVICES & REMOTE LOGOUT MANAGER 🌟 ---
 
         function updateSyncUI() {
             let el = document.getElementById("syncStatus");
@@ -4672,11 +5030,12 @@
                 } else {
                     let pHtml = "";
                     info.pending.forEach(f => {
+                        let escF = escAttrArg(f);
                         pHtml += `<tr class="bulk-row">
-                            <td style="font-weight:700; font-size:14px; color:#1e293b; padding:10px 8px;">${f}</td>
+                            <td style="font-weight:700; font-size:14px; color:#1e293b; padding:10px 8px;">${escHtml(f)}</td>
                             <td style="text-align:right; padding:6px 8px; white-space:nowrap;">
-                                <button class="btn-action-small bg-gradient-orange" style="padding:6px 10px; font-size:12px; font-weight:700; border-radius:6px; margin-right:4px;" onclick="selectFarmerForEntry('${f}')">➕ वजन भरा</button>
-                                <button class="btn-action-small" style="background:#64748b; color:#fff; padding:6px 10px; font-size:12px; font-weight:700; border-radius:6px;" onclick="markFarmerNoCrop('${f}')">🚫 माल नाही</button>
+                                <button class="btn-action-small bg-gradient-orange" style="padding:6px 10px; font-size:12px; font-weight:700; border-radius:6px; margin-right:4px;" onclick="selectFarmerForEntry('${escF}')">➕ वजन भरा</button>
+                                <button class="btn-action-small" style="background:#64748b; color:#fff; padding:6px 10px; font-size:12px; font-weight:700; border-radius:6px;" onclick="markFarmerNoCrop('${escF}')">🚫 माल नाही</button>
                             </td>
                         </tr>`;
                     });
@@ -4708,11 +5067,12 @@
                 } else {
                     let ncHtml = "";
                     info.noCrop.forEach(item => {
+                        let escN = escAttrArg(item.name);
                         ncHtml += `<tr>
-                            <td style="font-weight:600; font-size:13px; color:#64748b; padding:8px 12px;">${item.name} <span style="font-size:11px; color:#94a3b8;">(माल नाही)</span></td>
+                            <td style="font-weight:600; font-size:13px; color:#64748b; padding:8px 12px;">${escHtml(item.name)} <span style="font-size:11px; color:#94a3b8;">(माल नाही)</span></td>
                             <td style="text-align:right; padding:6px 12px; white-space:nowrap;">
-                                <button class="btn-action-small bg-gradient-blue" style="padding:4px 8px; font-size:11px; font-weight:700; border-radius:4px; margin-right:4px;" onclick="selectFarmerForEntry('${item.name}')">वजन भरा</button>
-                                <button class="small-btn" style="background:#e2e8f0; color:#475569; padding:4px 8px; font-size:11px; border-radius:4px;" onclick="unmarkFarmerNoCrop('${item.name}')">↩️ रद्द करा</button>
+                                <button class="btn-action-small bg-gradient-blue" style="padding:4px 8px; font-size:11px; font-weight:700; border-radius:4px; margin-right:4px;" onclick="selectFarmerForEntry('${escN}')">वजन भरा</button>
+                                <button class="small-btn" style="background:#e2e8f0; color:#475569; padding:4px 8px; font-size:11px; border-radius:4px;" onclick="unmarkFarmerNoCrop('${escN}')">↩️ रद्द करा</button>
                             </td>
                         </tr>`;
                     });
@@ -5272,8 +5632,8 @@
                 let safeId = "err_exp_" + counter++;
                 let displayStyle = expandedAlertNames.has(name) ? "table-row" : "none";
 
-                html += `<tr class='premium-row' onclick="toggleAlertExpand('${safeId}', '${name}')" style="cursor:pointer;">
-                    <td style="font-weight:700; color:#1e293b; font-size:15px; padding:12px;">${name}</td>
+                html += `<tr class='premium-row' onclick="toggleAlertExpand('${safeId}', '${escAttrArg(name)}')" style="cursor:pointer;">
+                    <td style="font-weight:700; color:#1e293b; font-size:15px; padding:12px;">${escHtml(name)}</td>
                     <td style="text-align:right; font-weight:800; color:var(--danger); padding:12px;">${errs.length} <span style="font-size:10px; color:#8b5cf6;">▼</span></td>
                 </tr>
                 <tr id="${safeId}" style="display:${displayStyle}; background:#faf5ff;">
@@ -6548,10 +6908,11 @@
             let html = "";
             let arr = safeArray(hiddenFarmers);
             arr.forEach(f => {
+                let escF = escAttrArg(f);
                 html += `<tr>
-                    <td style="font-weight:700; color:#1d4ed8; cursor:pointer;" onclick="openDetailModal('${f}')"><u>${f}</u></td>
+                    <td style="font-weight:700; color:#1d4ed8; cursor:pointer;" onclick="openDetailModal('${escF}')"><u>${escHtml(f)}</u></td>
                     <td style="text-align:right;">
-                        <button class="btn-action-small bg-gradient-green" style="padding:6px 12px; font-size:12px;" onclick="unhideFarmerName('${f}')">✅ परत चालू करा (Unhide)</button>
+                        <button class="btn-action-small bg-gradient-green" style="padding:6px 12px; font-size:12px;" onclick="unhideFarmerName('${escF}')">✅ परत चालू करा (Unhide)</button>
                     </td>
                 </tr>`;
             });
@@ -6688,8 +7049,9 @@
                         }
                     });
                     if (totalAmt > 0) allBagsGrandTotal += totalAmt;
-                    let btns = isBagPersonListMode ? `<div style='float:right'><button class='manage-btn' style='color:#ef4444;' onclick="delBagPersonName('${p}')">🗑</button></div>` : "";
-                    html += `<tr class='premium-row'><td><div style="display:flex; align-items:center;"><div class="user-avatar" style="color:var(--bag-color); background:#fce7f3; border-color:#fbcfe8;">🎒</div><span onclick="openBagPersonDetail('${p}')" style='cursor:pointer;font-weight:600;'>${p}</span></div>${btns}</td><td style="text-align:right;"><span class="badge-green" style="background:#fce7f3; color:var(--bag-color); border:1px solid #fbcfe8;">${totalQty} नग | ₹ ${totalAmt.toLocaleString('en-IN')}</span></td></tr>`;
+                    let escP = escAttrArg(p);
+                    let btns = isBagPersonListMode ? `<div style='float:right'><button class='manage-btn' style='color:#ef4444;' onclick="delBagPersonName('${escP}')">🗑</button></div>` : "";
+                    html += `<tr class='premium-row'><td><div style="display:flex; align-items:center;"><div class="user-avatar" style="color:var(--bag-color); background:#fce7f3; border-color:#fbcfe8;">🎒</div><span onclick="openBagPersonDetail('${escP}')" style='cursor:pointer;font-weight:600;'>${escHtml(p)}</span></div>${btns}</td><td style="text-align:right;"><span class="badge-green" style="background:#fce7f3; color:var(--bag-color); border:1px solid #fbcfe8;">${totalQty} नग | ₹ ${totalAmt.toLocaleString('en-IN')}</span></td></tr>`;
                 });
                 tbody.innerHTML = html || "<tr><td colspan='2' style='text-align:center; padding:20px; color:#8e8e93; font-weight:600;'>No Data Found</td></tr>";
                 let disp = document.getElementById("bagGrandTotalDisplay"); if (disp) disp.innerText = `₹ ${allBagsGrandTotal.toLocaleString('en-IN')}`;
@@ -6705,7 +7067,7 @@
         function editBagEntry(id) { if (currentUserRole !== 'admin') { alert("❌ हे फक्त मालक करू शकतात."); return; } let data = getBagDB(); let idx = data.findIndex(e => e && e.id === id); if (idx === -1) return; let e = data[idx]; if (e.type === 'payment') { let a = prompt("जमा रक्कम:", Math.abs(e.amount)); if (a) { data[idx].amount = parseFloat(a); saveBagDB(data); } } else { let q = prompt("Qty:", e.qty); if (!q) return; data[idx].qty = parseInt(q); data[idx].total = Math.round((data[idx].qty * (data[idx].rate || 0)) / 5) * 5; saveBagDB(data); } if (document.getElementById("bagPersonDetailModal").classList.contains("show")) renderBagPersonDetail(val("activeBagPersonName")); if (document.getElementById("bagListModal").classList.contains("show")) renderBagList(); if (document.getElementById("bagPersonListModal").classList.contains("show")) renderBagPersonList(); if (document.getElementById("bagPreviewModal").classList.contains("show")) renderBagPreview(); }
         function delBagEntry(id) { if (currentUserRole !== 'admin') { alert("❌ प्रवेश नाकारला!"); return; } if (prompt("Enter PIN:") === ADMIN_PIN) { saveBagDB(getBagDB().filter(e => e && e.id !== id)); if (document.getElementById("bagPersonDetailModal").classList.contains("show")) renderBagPersonDetail(val("activeBagPersonName")); if (document.getElementById("bagListModal").classList.contains("show")) renderBagList(); if (document.getElementById("bagPersonListModal").classList.contains("show")) renderBagPersonList(); if (document.getElementById("bagPreviewModal").classList.contains("show")) renderBagPreview(); } }
 
-        function generateBagBill() { let n = val("bagBillName").trim(); let s = val("bagStartDate"); let e = val("bagEndDate"); if (!n || !s || !e) return; closeModal("bagBillModal"); openModal("finalBagBillModal"); document.getElementById("bagBillHeaderName").innerText = n; document.getElementById("bagBillDateDisplay").innerText = `📅 ${formatDate(s)} ते ${formatDate(e)}`; let d = [...getBagDB()].sort((a, b) => new Date(a.date) - new Date(b.date)); let bQ = 0, bA = 0, fD = []; d.forEach(x => { if (x && x.name === n) { if (x.date < s) { if (x.type === 'payment') bA -= (Number(x.amount) || 0); else { bQ += (Number(x.qty) || 0); bA += (Number(x.total) || 0); } } else if (x.date >= s && x.date <= e) fD.push(x); } }); let w = document.getElementById("bagBillTableWrapper"); let h = `<table style="width:100%;max-width:100%;margin:0 auto;border-collapse:collapse;color:#000;"><thead><tr><th style="padding:6px 4px;border-bottom:2px solid #000;text-align:left;width:25%;font-size:14px;">तारीख</th><th style="padding:6px 4px;border-bottom:2px solid #000;text-align:center;width:50%;font-size:14px;">तपशील</th><th style="padding:6px 4px;border-bottom:2px solid #000;text-align:right;width:25%;font-size:14px;">रक्कम (₹)</th></tr></thead><tbody style="font-size:14px;">`; let rQ = bQ, rA = bA, lD = ""; if (bA !== 0 || fD.length > 0) { if (bA !== 0) h += `<tr style="background:#fffbeb;"><td colspan="2" style="padding:4px 8px;text-align:right;font-weight:600;color:#d97706;font-size:13px;">मागील बाकी :</td><td style="padding:4px 0;text-align:right;font-weight:700;color:#d97706;font-size:15px;">${bA}</td></tr>`; fD.forEach(x => { if (x.type !== 'payment') { let dD = (x.date !== lD) ? formatDate(x.date) : ""; lD = x.date; rQ += x.qty; rA += x.total; h += `<tr><td style="padding:3px 0;border-bottom:1px dashed #cbd5e1;color:#000;font-weight:700;font-size:12px;">${dD}</td><td style="padding:3px 0;border-bottom:1px dashed #cbd5e1;text-align:center;font-weight:600;font-size:13px;">${x.qty} ${x.type === 'Poti' ? 'पोती' : 'बॅग'} x ${x.rate}</td><td style="padding:3px 0;border-bottom:1px dashed #cbd5e1;text-align:right;font-weight:700;font-size:15px;color:#000;">${x.total}</td></tr>`; } else { h += `<tr style="background:#f8fafc;"><td colspan="2" style="padding:4px 8px;text-align:right;font-weight:600;font-size:13px;">एकूण :</td><td style="padding:4px 0;text-align:right;font-weight:700;font-size:15px;color:#000;">${rA}</td></tr>`; rA -= x.amount; let payDate = formatDate(x.date); h += `<tr style="background:#ecfdf5;"><td style="padding:3px 8px;color:#000;font-weight:700;font-size:12px;">${payDate}</td><td style="padding:3px 8px;text-align:center;font-weight:600;color:#059669;font-size:13px;">जमा :</td><td style="padding:3px 0;text-align:right;font-weight:700;font-size:15px;color:#059669;">- ${x.amount}</td></tr><tr><td colspan="3" style="padding:3px 0;text-align:right;border-bottom:2px solid #cbd5e1;"><span style="font-weight:700;font-size:12px;color:#1d4ed8;">बाकी: ${rA} /-</span></td></tr>`; lastBillDate = ""; } }); if (fD.length > 0 && fD[fD.length - 1].type !== 'payment') h += `<tr style="background:#fce7f3;border:2px solid #af52de;"><td colspan="2" style="padding:8px 4px;text-align:right;font-weight:700;font-size:14px;color:#af52de;">सध्याची बाकी :</td><td style="padding:8px 0;text-align:right;"><span style="color:#af52de;font-weight:800;font-size:18px;">₹ ${rA} /-</span></td></tr>`; } else { h += `<tr><td colspan="3" style="text-align:center;padding:30px;color:#8e8e93;font-weight:500;">No Data</td></tr>`; } h += `</tbody></table>`; w.innerHTML = h; }
+        function generateBagBill() { let n = val("bagBillName").trim(); let s = val("bagStartDate"); let e = val("bagEndDate"); if (!n || !s || !e) return; closeModal("bagBillModal"); openModal("finalBagBillModal"); document.getElementById("bagBillHeaderName").innerText = n; document.getElementById("bagBillDateDisplay").innerText = `📅 ${formatDate(s)} ते ${formatDate(e)}`; let d = [...getBagDB()].sort((a, b) => new Date(a.date) - new Date(b.date)); let bQ = 0, bA = 0, fD = []; d.forEach(x => { if (x && x.name === n) { if (x.date < s) { if (x.type === 'payment') bA -= (Number(x.amount) || 0); else { bQ += (Number(x.qty) || 0); bA += (Number(x.total) || 0); } } else if (x.date >= s && x.date <= e) fD.push(x); } }); let w = document.getElementById("bagBillTableWrapper"); let h = `<table style="width:100%;max-width:100%;margin:0 auto;border-collapse:collapse;color:#000;"><thead><tr><th style="padding:6px 4px;border-bottom:2px solid #000;text-align:left;width:25%;font-size:14px;">तारीख</th><th style="padding:6px 4px;border-bottom:2px solid #000;text-align:center;width:50%;font-size:14px;">तपशील</th><th style="padding:6px 4px;border-bottom:2px solid #000;text-align:right;width:25%;font-size:14px;">रक्कम (₹)</th></tr></thead><tbody style="font-size:14px;">`; let rQ = bQ, rA = bA, lD = ""; if (bA !== 0 || fD.length > 0) { if (bA !== 0) h += `<tr style="background:#fffbeb;"><td colspan="2" style="padding:4px 8px;text-align:right;font-weight:600;color:#d97706;font-size:13px;">मागील बाकी :</td><td style="padding:4px 0;text-align:right;font-weight:700;color:#d97706;font-size:15px;">${bA}</td></tr>`; fD.forEach(x => { if (x.type !== 'payment') { let dD = (x.date !== lD) ? formatDate(x.date) : ""; lD = x.date; rQ += x.qty; rA += x.total; h += `<tr><td style="padding:3px 0;border-bottom:1px dashed #cbd5e1;color:#000;font-weight:700;font-size:12px;">${dD}</td><td style="padding:3px 0;border-bottom:1px dashed #cbd5e1;text-align:center;font-weight:600;font-size:13px;">${x.qty} ${x.type === 'Poti' ? 'पोती' : 'बॅग'} x ${x.rate}</td><td style="padding:3px 0;border-bottom:1px dashed #cbd5e1;text-align:right;font-weight:700;font-size:15px;color:#000;">${x.total}</td></tr>`; } else { h += `<tr style="background:#f8fafc;"><td colspan="2" style="padding:4px 8px;text-align:right;font-weight:600;font-size:13px;">एकूण :</td><td style="padding:4px 0;text-align:right;font-weight:700;font-size:15px;color:#000;">${rA}</td></tr>`; rA -= x.amount; let payDate = formatDate(x.date); h += `<tr style="background:#ecfdf5;"><td style="padding:3px 8px;color:#000;font-weight:700;font-size:12px;">${payDate}</td><td style="padding:3px 8px;text-align:center;font-weight:600;color:#059669;font-size:13px;">जमा :</td><td style="padding:3px 0;text-align:right;font-weight:700;font-size:15px;color:#059669;">- ${x.amount}</td></tr><tr><td colspan="3" style="padding:3px 0;text-align:right;border-bottom:2px solid #cbd5e1;"><span style="font-weight:700;font-size:12px;color:#1d4ed8;">बाकी: ${rA} /-</span></td></tr>`; lD = ""; } }); if (fD.length === 0 || fD[fD.length - 1].type !== 'payment' || rA !== 0) h += `<tr style="background:#fce7f3;border:2px solid #af52de;"><td colspan="2" style="padding:8px 4px;text-align:right;font-weight:700;font-size:14px;color:#af52de;">सध्याची बाकी :</td><td style="padding:8px 0;text-align:right;"><span style="color:#af52de;font-weight:800;font-size:18px;">₹ ${rA} /-</span></td></tr>`; } else { h += `<tr><td colspan="3" style="text-align:center;padding:30px;color:#8e8e93;font-weight:500;">No Data</td></tr>`; } h += `</tbody></table>`; w.innerHTML = h; }
 
         function openDetailModal(name) { openModal("detailModal"); document.getElementById("activeFarmerName").value = name; document.getElementById("detailFarmerName").innerText = name; renderDetail(name); }
         let isFarmerHistMode = false; function toggleFarmerHistMode() { if (currentUserRole !== 'admin') return; isFarmerHistMode = !isFarmerHistMode; document.getElementById("farmerHistManageBtn").innerHTML = isFarmerHistMode ? "❌ Done" : "✏️ Edit"; renderDetail(val("activeFarmerName")); }
@@ -6725,7 +7087,7 @@
             for (let m in monthsData) {
                 let monthEntries = monthsData[m];
                 let mYear = parseInt(m.split('-')[0]); let mMonth = parseInt(m.split('-')[1]);
-                let delMonthBtn = isFarmerHistMode ? `<button class="small-btn btn-del" style="position:absolute; right:10px; top:4px; padding:2px 6px;" onclick="deleteMonthData('${name}', '${m}')" title="Delete whole month data">🗑</button>` : "";
+                let delMonthBtn = isFarmerHistMode ? `<button class="small-btn btn-del" style="position:absolute; right:10px; top:4px; padding:2px 6px;" onclick="deleteMonthData('${escAttrArg(name)}', '${m}')" title="Delete whole month data">🗑</button>` : "";
                 html += `<tr style="background:#e2e8f0; position:relative;"><td colspan="4" style="text-align:center; font-weight:800; font-size:13px; padding:6px;">📅 ${marathiMonths[mMonth - 1]} ${mYear} ${delMonthBtn}</td></tr>`;
 
                 let mTotalCrop = 0; let mTotalBhade = 0; let mTotalPay = 0;
@@ -6996,8 +7358,8 @@
                 let col = tot > 0 ? "#ea580c" : "#10b981";
                 let text = tot < 0 ? "(जमा) " : "";
                 let absTot = Math.abs(tot).toLocaleString('en-IN');
-                html += `<tr class='premium-row' onclick="openAdvHistory('${name}')" style="cursor:pointer;">
-                <td style="font-weight:700; color:#1e293b;"><div style="display:flex; align-items:center;"><div class="user-avatar" style="background:#fff7ed; color:#ea580c; width:34px; height:34px; font-weight:800; font-size:16px;">👤</div><span style="margin-left:10px; font-size:15px;">${name}</span></div></td>
+                html += `<tr class='premium-row' onclick="openAdvHistory('${escAttrArg(name)}')" style="cursor:pointer;">
+                <td style="font-weight:700; color:#1e293b;"><div style="display:flex; align-items:center;"><div class="user-avatar" style="background:#fff7ed; color:#ea580c; width:34px; height:34px; font-weight:800; font-size:16px;">👤</div><span style="margin-left:10px; font-size:15px;">${escHtml(name)}</span></div></td>
                 <td style="font-weight:800; color:${col}; text-align:right; vertical-align:middle; font-size:15px;">${text}₹ ${absTot}</td>
             </tr>`;
             });
@@ -7141,7 +7503,7 @@
                         <hr style="border:0; border-top:1px dashed #d8b4fe; margin:8px 0;">
                         <div style="display:flex; justify-content:space-between; color:${col};"><span>उर्वरित बाकी:</span><span style="font-weight:800; font-size:15px;">₹ ${Math.abs(currentTotal).toLocaleString('en-IN')}</span></div>
                         <div style="text-align:right; margin-top:10px;">
-                            <button class="small-btn bg-gradient-green" style="padding:6px 12px; margin-right:5px; font-weight:700;" onclick="sendRecentJamaMsg('${p.name}', '${p.date}', ${beforeTotal}, ${p.amount}, ${currentTotal})">💬 WhatsApp</button>
+                            <button class="small-btn bg-gradient-green" style="padding:6px 12px; margin-right:5px; font-weight:700;" onclick="sendRecentJamaMsg('${escAttrArg(p.name)}', '${p.date}', ${beforeTotal}, ${p.amount}, ${currentTotal})">💬 WhatsApp</button>
                             <button class="small-btn btn-edit" onclick="openEditMerEntryModal(${p.id})">✏️ Edit</button>
                             <button class="small-btn btn-del" onclick="delMerEntry(${p.id})">🗑 Delete</button>
                         </div>
