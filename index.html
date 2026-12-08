@@ -1803,7 +1803,7 @@
         </div>
 
         <!-- 🌸 PREMIUM OTHER FLOWERS (इतर फुले) MASTER MODAL 🌸 -->
-        <div id="otherFModal" class="modal no-print">
+        <div id="otherFModal" class="modal no-print" style="backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(15, 23, 42, 0.78);">
             <div class="modal-content"
                 style="width: 96%; max-width: 720px; padding: 18px 14px; margin: 2% auto; border-radius: 18px;">
                 <div class="close-icon" onclick="closeModal('otherFModal')">✕</div>
@@ -2039,7 +2039,7 @@
                         <div style="flex:1; min-width:160px; position:relative;">
                             <input type="text" id="otherFTodaySearch" placeholder="🔍 नाव किंवा फूल शोधा..."
                                 class="input-field" style="margin:0; padding:8px 12px; font-size:13px;"
-                                oninput="renderOtherFTodayTable()">
+                                oninput="debouncedRenderOtherFToday()">
                         </div>
                         <select id="otherFTodayStatusFilter"
                             style="padding:8px 8px; border-radius:10px; border:1px solid #cbd5e1; font-size:12px; font-weight:700; background:#f8fafc;"
@@ -2107,7 +2107,7 @@
 
                     <div style="margin-bottom:10px;">
                         <input type="text" id="otherFFarmerSearch" placeholder="🔍 शेतकरी शोधा..." class="input-field"
-                            style="margin:0; padding:8px 12px; font-size:13px;" oninput="renderOtherFFarmersList()">
+                            style="margin:0; padding:8px 12px; font-size:13px;" oninput="debouncedRenderOtherFFarmers()">
                     </div>
 
                     <div
@@ -3294,8 +3294,8 @@
                     let r = parseFloat(e.rate) || 0;
                     if (w > 0 && r > 0) {
                         e.total = Math.round((w * r) / 5) * 5;
-                        let commPct = parseFloat(e.commPct) || 0;
-                        let comm = Math.round((e.total * (commPct / 100)) / 5) * 5;
+                        e.commPct = 10;
+                        let comm = Math.round((e.total * 0.10) / 5) * 5;
                         e.finalAmt = e.total - comm;
                     } else if (e.total !== undefined) {
                         e.total = Math.round((parseFloat(e.total) || 0) / 5) * 5;
@@ -3877,34 +3877,10 @@
         function getBagDB() { return bagDB || []; } function saveBagDB(d) { bagDB = sanitizeData(d); database.ref('bagData').set(bagDB); }
         function getOtherFDB() {
             if (!Array.isArray(otherFarmersDB)) otherFarmersDB = [];
-            otherFarmersDB.forEach(e => {
-                if (e && (e.wt !== undefined || e.rate !== undefined)) {
-                    let wt = parseFloat(e.wt) || 0;
-                    let rate = parseFloat(e.rate) || 0;
-                    let total = (e.total && e.total > 0) ? e.total : Math.round((wt * rate) / 5) * 5;
-                    e.total = total;
-                    e.commPct = 10;
-                    let comm = Math.round((total * 0.10) / 5) * 5;
-                    e.finalAmt = total - comm;
-                }
-            });
             return otherFarmersDB;
         }
         function saveOtherFDB(d) {
-            if (Array.isArray(d)) {
-                d.forEach(e => {
-                    if (e && (e.wt !== undefined || e.rate !== undefined)) {
-                        let wt = parseFloat(e.wt) || 0;
-                        let rate = parseFloat(e.rate) || 0;
-                        let total = (e.total && e.total > 0) ? e.total : Math.round((wt * rate) / 5) * 5;
-                        e.total = total;
-                        e.commPct = 10;
-                        let comm = Math.round((total * 0.10) / 5) * 5;
-                        e.finalAmt = total - comm;
-                    }
-                });
-            }
-            otherFarmersDB = sanitizeData(d);
+            otherFarmersDB = Array.isArray(d) ? d.filter(e => e && typeof e === 'object' && e.id) : sanitizeData(d);
             database.ref('otherFarmersData').set(otherFarmersDB);
         }
         function formatDate(dStr) { if (!dStr) return ""; let d = new Date(dStr); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`; }
@@ -5739,7 +5715,7 @@
                     list.innerHTML = `<table style="width:100%; max-width:100%; margin:0 auto; border-collapse:collapse;"><tbody style="font-size:14px;"><tr><td colspan="3" style="text-align:center; padding: 20px; color: #8e8e93; font-weight:600;">No Data Found</td></tr></tbody></table>`;
                 }
 
-                if (totalAdvInPeriod !== 0) { document.getElementById("billAdvBox").innerText = `⚠️ या कालावधीत नेलेली एकूण उचल : ₹ ${totalAdvInPeriod} (बिलातून वजा केलेली नाही)`; } else { document.getElementById("billAdvBox").innerText = ""; }
+                document.getElementById("billAdvBox").innerText = "";
             } else if (type === 'OTHER_FARMER') {
                 document.getElementById("billAdvBox").innerText = "";
                 let d = getOtherFDB().filter(e => e.name === n && e.date >= startFilter && e.date <= endFilter).sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -6832,10 +6808,7 @@
                 dateInput.value = new Date().toISOString().slice(0, 10);
             }
             switchOtherFTab(currentOtherFTab || 'entry');
-            updateOtherFKpis();
-            populateOtherFDatalists();
             updateOtherFLiveCalc();
-            updateOtherFBadge();
         }
 
         function onOtherFDateChange() {
@@ -6916,11 +6889,22 @@
             refreshOtherFCurrentView();
         }
 
-        function refreshOtherFCurrentView() {
+        let otherFTodaySearchTimer = null;
+        function debouncedRenderOtherFToday() {
+            clearTimeout(otherFTodaySearchTimer);
+            otherFTodaySearchTimer = setTimeout(renderOtherFTodayTable, 120);
+        }
+        let otherFFarmerSearchTimer = null;
+        function debouncedRenderOtherFFarmers() {
+            clearTimeout(otherFFarmerSearchTimer);
+            otherFFarmerSearchTimer = setTimeout(renderOtherFFarmersList, 120);
+        }
+
+        function refreshOtherFCurrentView(skipDatalist = false) {
             updateOtherFKpis();
             updateOtherFBadge();
             if (currentOtherFTab === 'entry') {
-                populateOtherFDatalists();
+                if (!skipDatalist) populateOtherFDatalists();
                 renderOtherFRecentEntries();
             } else if (currentOtherFTab === 'today') {
                 renderOtherFTodayTable();
@@ -6963,29 +6947,31 @@
 
         function populateOtherFDatalists() {
             let allData = getOtherFDB();
-            let allNames = [...new Set(allData.map(e => (e.name || '').trim()).filter(Boolean))];
+            let nameSet = new Set();
+            let recentFarmers = [];
+            for (let i = allData.length - 1; i >= 0; i--) {
+                let nm = (allData[i] && allData[i].name) ? allData[i].name.trim() : '';
+                if (!nm) continue;
+                nameSet.add(nm);
+                if (recentFarmers.length < 6 && !recentFarmers.includes(nm)) {
+                    recentFarmers.push(nm);
+                }
+            }
 
             let dl = document.getElementById('otherFList');
             if (dl) {
-                dl.innerHTML = "";
-                allNames.forEach(n => {
-                    let op = document.createElement("option");
-                    op.value = n;
-                    dl.appendChild(op);
+                let dlHtml = "";
+                nameSet.forEach(n => {
+                    let escAttr = n.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+                    dlHtml += `<option value="${escAttr}"></option>`;
                 });
+                dl.innerHTML = dlHtml;
             }
 
             // Quick Recent Farmer Chips (last 6 unique active names)
             let chipContainer = document.getElementById('otherFRecentChipsContainer');
             let chipList = document.getElementById('otherFRecentChipsList');
             if (chipContainer && chipList) {
-                let recentFarmers = [];
-                for (let i = allData.length - 1; i >= 0 && recentFarmers.length < 6; i--) {
-                    let nm = (allData[i].name || '').trim();
-                    if (nm && !recentFarmers.includes(nm)) {
-                        recentFarmers.push(nm);
-                    }
-                }
                 if (recentFarmers.length > 0) {
                     chipContainer.style.display = 'flex';
                     chipList.innerHTML = recentFarmers.map(name => {
@@ -7005,47 +6991,54 @@
             }
         }
 
+        let isSavingOtherF = false;
         function saveOtherFEntry() {
+            if (isSavingOtherF) return;
             let date = document.getElementById("otherFDate").value;
             let name = document.getElementById("otherFName").value.trim();
             let wt = parseFloat(document.getElementById("otherFWt").value);
             let rate = parseFloat(document.getElementById("otherFRate").value);
             let type = document.getElementById("otherFType").value || 'पि';
-            let commPct = 10;
 
             if (!date || !name || isNaN(wt) || wt <= 0 || isNaN(rate) || rate <= 0) {
                 alert("कृपया शेतकरी नाव, वजन आणि भाव अचूक भरा!");
                 return;
             }
 
-            let data = getOtherFDB();
-            let total = Math.round((wt * rate) / 5) * 5;
-            let comm = Math.round((total * 0.10) / 5) * 5;
-            let finalAmt = total - comm;
+            isSavingOtherF = true;
+            try {
+                let data = getOtherFDB();
+                let isKnownFarmer = data.some(e => e && e.name === name);
+                let total = Math.round((wt * rate) / 5) * 5;
+                let comm = Math.round((total * 0.10) / 5) * 5;
+                let finalAmt = total - comm;
 
-            let newEntry = {
-                id: Date.now(),
-                date: date,
-                name: name,
-                wt: wt,
-                rate: rate,
-                type: type,
-                commPct: 10,
-                total: total,
-                finalAmt: finalAmt,
-                isPaid: false
-            };
+                let newEntry = {
+                    id: Date.now(),
+                    date: date,
+                    name: name,
+                    wt: wt,
+                    rate: rate,
+                    type: type,
+                    commPct: 10,
+                    total: total,
+                    finalAmt: finalAmt,
+                    isPaid: false
+                };
 
-            data.push(newEntry);
-            saveOtherFDB(data);
+                data.push(newEntry);
+                saveOtherFDB(data);
 
-            // Reset inputs for next entry
-            document.getElementById("otherFWt").value = "";
-            document.getElementById("otherFRate").value = "";
-            updateOtherFLiveCalc();
+                // Reset inputs for next entry
+                document.getElementById("otherFWt").value = "";
+                document.getElementById("otherFRate").value = "";
+                updateOtherFLiveCalc();
 
-            document.getElementById("otherFWt").focus();
-            refreshOtherFCurrentView();
+                document.getElementById("otherFWt").focus();
+                refreshOtherFCurrentView(isKnownFarmer);
+            } finally {
+                setTimeout(() => { isSavingOtherF = false; }, 300);
+            }
         }
 
         function renderOtherFRecentEntries() {
