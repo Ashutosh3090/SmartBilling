@@ -764,6 +764,21 @@
             margin: 10px 0 12px;
         }
 
+        @keyframes voicePulse {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+            70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        .voice-btn-listening {
+            background: linear-gradient(135deg, #ef4444, #dc2626) !important;
+            color: #fff !important;
+            animation: voicePulse 1.3s infinite;
+        }
+        .bulk-row-voice-hit {
+            background: #ecfdf5 !important;
+            transition: background 0.35s ease;
+        }
+
         .modal {
             display: none;
             position: fixed;
@@ -1510,10 +1525,29 @@
                         </div>
                     </div>
 
-                    <div style="margin-bottom:10px;">
+                    <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
                         <input type="text" id="bulkSearch" class="input-field" placeholder="🔍 शेतकरी शोधा..."
-                            style="margin:0; border-radius:8px; padding:8px 12px; font-size:13px;"
+                            style="flex:1; margin:0; border-radius:8px; padding:8px 12px; font-size:13px;"
                             onkeyup="filterBulkFarmers()">
+                        <button type="button" id="bulkVoiceBtn" class="small-btn"
+                            style="background:linear-gradient(135deg,#0ea5e9,#2563eb); color:#fff; padding:9px 12px; border-radius:8px; font-size:13px; font-weight:800; white-space:nowrap; box-shadow:0 2px 5px rgba(37,99,235,0.25);"
+                            onclick="toggleBulkVoice()">🎤 Voice भरा</button>
+                    </div>
+                    <div id="bulkVoiceBox"
+                        style="display:none; background:#f0f9ff; border:1.5px solid #bae6fd; border-radius:10px; padding:8px 10px; margin-bottom:10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+                            <span id="bulkVoiceHeard" style="font-size:12px; font-weight:700; color:#0369a1;">🎤 बोला: उदा. "पोपट १२.५, सौदी १०" किंवा "२ नंबर १५"</span>
+                            <span id="bulkVoiceMatchBadge" style="font-size:11.5px; font-weight:800; color:#059669;"></span>
+                        </div>
+                        <div style="display:flex; gap:6px; align-items:center;">
+                            <input type="text" id="bulkVoiceManualInput" class="input-field"
+                                placeholder="iPhone कीबोर्ड 🎤 किंवा टाइप: उदा. पोपट 12.5 सौदी 10"
+                                style="flex:1; margin:0; padding:6px 10px; font-size:12.5px; border-radius:7px;"
+                                onkeydown="if(event.key==='Enter'){event.preventDefault(); applyBulkVoiceFromInput();}">
+                            <button type="button" class="small-btn bg-gradient-green"
+                                style="padding:7px 11px; font-size:12px; border-radius:7px; font-weight:800; white-space:nowrap;"
+                                onclick="applyBulkVoiceFromInput()">⚡ टाका</button>
+                        </div>
                     </div>
 
                     <div
@@ -3371,7 +3405,7 @@
         attachConnectedStatusListener();
 
         function openModal(id, cb) { let m = document.getElementById(id); m.style.display = "block"; setTimeout(() => m.classList.add("show"), 10); if (id === 'merchantHubModal' && typeof initMerchantHub === 'function') initMerchantHub(); if (cb) cb(); }
-        function closeModal(id) { let m = document.getElementById(id); m.classList.remove("show"); setTimeout(() => m.style.display = "none", 300); }
+        function closeModal(id) { if (id === 'bulkEntryModal' && typeof stopBulkVoice === 'function') stopBulkVoice(); let m = document.getElementById(id); m.classList.remove("show"); setTimeout(() => m.style.display = "none", 300); }
 
         // 🌟 Global Escape Key to Close Active Modals 🌟
         document.addEventListener("keydown", (e) => {
@@ -4775,6 +4809,7 @@
             }
 
             saveData(data);
+            if (typeof stopBulkVoice === 'function') stopBulkVoice();
 
             let btn = event.target;
             let oldTxt = btn.innerText;
@@ -4789,6 +4824,395 @@
                 updateDashboard();
             }, 1500);
         }
+
+        // --- 🌟 VOICE BULK WEIGHT ENTRY ENGINE 🌟 ---
+        const VOICE_NUM_WORDS = {
+            'शून्य': 0, 'एक': 1, 'दोन': 2, 'दो': 2, 'तीन': 3, 'चार': 4, 'पाच': 5, 'पांच': 5,
+            'सहा': 6, 'छह': 6, 'सात': 7, 'आठ': 8, 'नऊ': 9, 'नव': 9, 'दहा': 10, 'दस': 10,
+            'अकरा': 11, 'ग्यारह': 11, 'बारा': 12, 'बारह': 12, 'तेरा': 13, 'चौदा': 14, 'पंधरा': 15,
+            'सोळा': 16, 'सतरा': 17, 'अठरा': 18, 'एकोणीस': 19, 'वीस': 20, 'बीस': 20,
+            'एकवीस': 21, 'बावीस': 22, 'तेवीस': 23, 'चोवीस': 24, 'पंचवीस': 25, 'पच्चीस': 25,
+            'सव्वीस': 26, 'सत्तावीस': 27, 'अठ्ठावीस': 28, 'एकोणतीस': 29, 'तीस': 30,
+            'एकतीस': 31, 'बत्तीस': 32, 'तेहतीस': 33, 'चौतीस': 34, 'पस्तीस': 35,
+            'छत्तीस': 36, 'सदतीस': 37, 'अडतीस': 38, 'एकोणचाळीस': 39, 'चाळीस': 40, 'चालीस': 40,
+            'एक्केचाळीस': 41, 'बेचाळीस': 42, 'त्रेचाळीस': 43, 'चव्वेचाळीस': 44, 'पंचेचाळीस': 45,
+            'शेहेचाळीस': 46, 'सत्तेचाळीस': 47, 'अठ्ठेचाळीस': 48, 'एकोणपन्नास': 49, 'पन्नास': 50, 'पचास': 50,
+            'एक्कावन्न': 51, 'बावन्न': 52, 'त्रेपन्न': 53, 'चोपन्न': 54, 'पंचावन्न': 55,
+            'छप्पन्न': 56, 'सत्तावन्न': 57, 'अठ्ठावन्न': 58, 'एकोणसाठ': 59, 'साठ': 60,
+            'एकसष्ट': 61, 'बासष्ट': 62, 'त्रेसष्ट': 63, 'चौसष्ट': 64, 'पासष्ट': 65,
+            'सहासष्ट': 66, 'सदुसष्ट': 67, 'अडुसष्ट': 68, 'एकोणसत्तर': 69, 'सत्तर': 70,
+            'एक्काहत्तर': 71, 'बाहत्तर': 72, 'त्र्याहत्तर': 73, 'चौऱ्याहत्तर': 74, 'पंच्याहत्तर': 75,
+            'शहात्तर': 76, 'सत्याहत्तर': 77, 'अठ्ठ्याहत्तर': 78, 'एकोणऐंशी': 79, 'ऐंशी': 80, 'अस्सी': 80,
+            'एक्क्याऐंशी': 81, 'ब्याऐंशी': 82, 'त्र्याऐंशी': 83, 'चौऱ्याऐंशी': 84, 'पंच्याऐंशी': 85,
+            'शहाऐंशी': 86, 'सत्याऐंशी': 87, 'अठ्ठ्याऐंशी': 88, 'एकोणनव्वद': 89, 'नव्वद': 90, 'नब्बे': 90,
+            'शंभर': 100, 'सौ': 100,
+            'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
+            'अर्धा': 0.5, 'अर्धे': 0.5, 'आधा': 0.5, 'half': 0.5, 'पाव': 0.25, 'पाऊण': 0.75, 'दीड': 1.5, 'डेढ': 1.5, 'अडीच': 2.5, 'ढाई': 2.5
+        };
+
+        let bulkVoiceRecognition = null;
+        let bulkVoiceActive = false;
+        let bulkVoicePendingName = '';
+        let bulkVoicePendingAt = 0;
+        let bulkVoiceStartedAt = 0;
+        let bulkVoiceQuickEndCount = 0;
+        let bulkVoiceRestartTimer = null;
+
+        function convertVoiceNumbers(rawText) {
+            if (!rawText) return '';
+            let t = String(rawText).trim();
+            // Convert Devanagari numerals (०-९) to ASCII
+            const devDigits = '०१२३४५६७८९';
+            t = t.replace(/[०-९]/g, ch => String(devDigits.indexOf(ch)));
+            // Normalize punctuation
+            t = t.replace(/[,;|/\n]+/g, ' ').replace(/[:]+/g, ' ');
+
+            // Handle compound मराठी fractions: साडे <X>, सव्वा <X>, पावणे <X>
+            const resolveWordOrNum = (tok) => {
+                if (!tok) return null;
+                if (/^\d+(?:\.\d+)?$/.test(tok)) return parseFloat(tok);
+                return Object.prototype.hasOwnProperty.call(VOICE_NUM_WORDS, tok) ? VOICE_NUM_WORDS[tok] : null;
+            };
+            t = t.replace(/साडे\s*([^\s]+)/g, (m, w) => {
+                let v = resolveWordOrNum(w);
+                return v !== null ? String(v + 0.5) : m;
+            });
+            t = t.replace(/सव्वा\s*([^\s]+)/g, (m, w) => {
+                let v = resolveWordOrNum(w);
+                return v !== null ? String(v + 0.25) : m;
+            });
+            t = t.replace(/पावणे\s*([^\s]+)/g, (m, w) => {
+                let v = resolveWordOrNum(w);
+                return v !== null ? String(Math.max(0, v - 0.25)) : m;
+            });
+
+            // Convert standalone number words
+            let parts = t.split(/\s+/).filter(Boolean).map(tok => {
+                let low = tok.toLowerCase();
+                if (Object.prototype.hasOwnProperty.call(VOICE_NUM_WORDS, tok)) return String(VOICE_NUM_WORDS[tok]);
+                if (Object.prototype.hasOwnProperty.call(VOICE_NUM_WORDS, low)) return String(VOICE_NUM_WORDS[low]);
+                return tok;
+            });
+
+            // Join spoken decimals: e.g. "12 पॉईंट 5" -> "12.5"
+            t = parts.join(' ').replace(/(\d+)\s+(?:पॉईंट|पॉइंट|पॉइन्ट|point|dot|दशांश)\s+(\d+)/gi, '$1.$2');
+            // Join integer + 0.5 / 0.25 / 0.75: e.g. "10 आणि 0.5" or "10 0.5" -> "10.5"
+            t = t.replace(/(?:^|\s)(\d+)\s+(?:आणि\s+)?(0\.5|0\.25|0\.75)(?=\s|$)/g, (m, a, b) => ' ' + String(parseFloat(a) + parseFloat(b)));
+            // Normalize serial indicator ("2 नंबर" or "नंबर 2" or "no 2")
+            t = t.replace(/(?:^|\s)(\d+)\s*(?:नंबर|नंबरचा|number|no\.?)(?=\s|$)/gi, ' #serial_$1');
+            t = t.replace(/(?:^|\s)(?:नंबर|number|no\.?)\s*(\d+)(?=\s|$)/gi, ' #serial_$1');
+            // Strip filler words
+            t = t.replace(/(?:^|\s)(?:किलो|kg|kgs|kilo|ग्राम|gm|वजन|टाक|टाका|भरा|लिहा|आणि|रु|रुपये)(?=\s|$)/gi, ' ');
+            return t.replace(/\s+/g, ' ').trim();
+        }
+
+        function voiceLevenshtein(a, b) {
+            const m = a.length, n = b.length;
+            if (m === 0) return n;
+            if (n === 0) return m;
+            const dp = Array.from({ length: m + 1 }, (_, i) => [i]);
+            for (let j = 0; j <= n; j++) dp[0][j] = j;
+            for (let i = 1; i <= m; i++) {
+                for (let j = 1; j <= n; j++) {
+                    const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+                    dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+                }
+            }
+            return dp[m][n];
+        }
+
+        function cleanVoiceFarmerToken(q) {
+            return String(q || '').trim()
+                .replace(/^(?:\d+\s*[\.\-\)]\s*)/, '')
+                .replace(/(?:ला|चे|चा|ची|कडे|कडून)$/u, '')
+                .trim();
+        }
+
+        function matchBulkFarmerRow(queryStr) {
+            let q = String(queryStr || '').trim();
+            if (!q) return null;
+            let serialMatch = q.match(/^#serial_(\d+)$/i) || q.match(/^(\d+)\b/);
+            let serialNum = serialMatch ? serialMatch[1] : null;
+            let qClean = cleanVoiceFarmerToken(q.replace(/#serial_\d+/gi, ' ').trim());
+            let qFuzzy = getFuzzy(qClean).replace(/(.)\1+/g, '$1');
+
+            let allInputs = Array.from(document.querySelectorAll('.bulk-weight-input'));
+            let candidates = allInputs.map(inp => {
+                let rawName = inp.getAttribute('data-name') || '';
+                let numPart = (rawName.match(/^(\d+)\./) || [])[1] || '';
+                let nameOnly = cleanVoiceFarmerToken(rawName);
+                let nFuzzy = getFuzzy(nameOnly).replace(/(.)\1+/g, '$1');
+                return { inp, rawName, numPart, nameOnly, nFuzzy };
+            });
+
+            // 1. Exact serial number match if serial specified and no/short text or exact match
+            if (serialNum) {
+                let exactSerial = candidates.find(c => c.numPart === serialNum);
+                if (exactSerial && (!qClean || exactSerial.nFuzzy.includes(qFuzzy) || qFuzzy.includes(exactSerial.nFuzzy))) {
+                    return exactSerial;
+                }
+            }
+            if (!qClean && serialNum) {
+                return candidates.find(c => c.numPart === serialNum) || null;
+            }
+            if (!qClean) return null;
+
+            // 2. Exact name match
+            let exact = candidates.find(c => c.nameOnly.toLowerCase() === qClean.toLowerCase() || c.nFuzzy === qFuzzy);
+            if (exact) return exact;
+
+            // 3. Substring phonetic match
+            let subMatches = candidates.filter(c => c.nFuzzy && qFuzzy && (c.nFuzzy.includes(qFuzzy) || qFuzzy.includes(c.nFuzzy)));
+            if (subMatches.length === 1) return subMatches[0];
+            if (subMatches.length > 1) {
+                subMatches.sort((a, b) => Math.abs(a.nFuzzy.length - qFuzzy.length) - Math.abs(b.nFuzzy.length - qFuzzy.length));
+                return subMatches[0];
+            }
+
+            // 4. Best Levenshtein phonetic distance
+            let best = null;
+            let bestDist = Infinity;
+            candidates.forEach(c => {
+                if (!c.nFuzzy || !qFuzzy) return;
+                let dist = voiceLevenshtein(qFuzzy, c.nFuzzy);
+                let limit = Math.max(2, Math.floor(Math.max(qFuzzy.length, c.nFuzzy.length) * 0.4));
+                if (dist <= limit && dist < bestDist) {
+                    bestDist = dist;
+                    best = c;
+                }
+            });
+            return best;
+        }
+
+        function parseBulkVoiceCommands(rawText) {
+            let norm = convertVoiceNumbers(rawText);
+            if (!norm) return { actions: [], trailingQuery: '' };
+            let tokens = norm.split(/\s+/).filter(Boolean);
+            let isNum = (tok) => /^\d+(?:\.\d+)?$/.test(tok);
+            let curWords = [];
+            let actions = [];
+
+            for (let i = 0; i < tokens.length; i++) {
+                let t = tokens[i];
+                if (isNum(t)) {
+                    let prevLast = curWords.length > 0 ? curWords[curWords.length - 1].toLowerCase() : '';
+                    if (['भाव', 'रेट', 'दर', 'rate'].includes(prevLast)) {
+                        actions.push({ type: 'rate', value: parseFloat(t) });
+                        curWords = [];
+                    } else if (curWords.length === 0 && i + 1 < tokens.length && !isNum(tokens[i + 1]) && !tokens[i + 1].startsWith('#serial_')) {
+                        // Leading serial number before name, e.g. "2 पोपट 15"
+                        curWords.push(t);
+                    } else if (curWords.length > 0) {
+                        actions.push({ type: 'entry', query: curWords.join(' '), weight: parseFloat(t) });
+                        curWords = [];
+                    } else {
+                        // Pure standalone number (might pair with previous spoken farmer name)
+                        actions.push({ type: 'standalone_number', weight: parseFloat(t) });
+                    }
+                } else {
+                    curWords.push(t);
+                }
+            }
+            return { actions, trailingQuery: curWords.join(' ').trim() };
+        }
+
+        function applyBulkVoiceText(rawText) {
+            let heardEl = document.getElementById('bulkVoiceHeard');
+            let badgeEl = document.getElementById('bulkVoiceMatchBadge');
+            let boxEl = document.getElementById('bulkVoiceBox');
+            if (boxEl) boxEl.style.display = 'block';
+            if (heardEl) heardEl.innerText = `🗣️ ऐकले: "${rawText}"`;
+
+            let parsed = parseBulkVoiceCommands(rawText);
+            let matchedLogs = [];
+            let unmatchedLogs = [];
+
+            parsed.actions.forEach(act => {
+                if (act.type === 'rate' && act.value > 0) {
+                    let rateEl = document.getElementById('bulkRate');
+                    if (rateEl) rateEl.value = act.value;
+                    matchedLogs.push(`🏷️ भाव ➜ ₹${act.value}`);
+                    return;
+                }
+                let query = act.query;
+                if (act.type === 'standalone_number') {
+                    if (bulkVoicePendingName && (Date.now() - bulkVoicePendingAt) < 15000) {
+                        query = bulkVoicePendingName;
+                        bulkVoicePendingName = '';
+                    } else {
+                        unmatchedLogs.push(`❓ फक्त नंबर (${act.weight}) — नाव सांगा`);
+                        return;
+                    }
+                }
+                if (act.weight <= 0) return;
+
+                let match = matchBulkFarmerRow(query);
+                if (match && match.inp) {
+                    match.inp.value = act.weight;
+                    let row = match.inp.closest ? match.inp.closest('tr') : null;
+                    if (row) {
+                        row.classList.add('bulk-row-voice-hit');
+                        if (typeof row.scrollIntoView === 'function') {
+                            try { row.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { }
+                        }
+                        setTimeout(() => { row.classList.remove('bulk-row-voice-hit'); }, 1800);
+                    }
+                    matchedLogs.push(`✅ ${match.rawName} ➜ ${act.weight} kg`);
+                    bulkVoicePendingName = '';
+                } else {
+                    // Check if farmer is already saved for selected date
+                    let d = val('bulkDate');
+                    let cleanQ = getFuzzy(cleanVoiceFarmerToken(query)).replace(/(.)\1+/g, '$1');
+                    let alreadySaved = getData().find(e => e && e.date === d && e.type === 'crop' && getFuzzy(cleanVoiceFarmerToken(e.name)).includes(cleanQ));
+                    if (alreadySaved) {
+                        unmatchedLogs.push(`ℹ️ ${alreadySaved.name} आधीच सेव्ह (${alreadySaved.weight} kg)`);
+                    } else {
+                        unmatchedLogs.push(`❓ "${query}" नाव सापडले नाही`);
+                    }
+                }
+            });
+
+            // If user spoke only a farmer name without weight yet ("पोपट"), hold it briefly for next spoken number
+            if (parsed.trailingQuery) {
+                let pendingMatch = matchBulkFarmerRow(parsed.trailingQuery);
+                if (pendingMatch) {
+                    bulkVoicePendingName = pendingMatch.rawName;
+                    bulkVoicePendingAt = Date.now();
+                    matchedLogs.push(`⏳ ${pendingMatch.rawName} — आता वजन बोला...`);
+                } else if (matchedLogs.length === 0) {
+                    unmatchedLogs.push(`❓ "${parsed.trailingQuery}"`);
+                }
+            }
+
+            if (badgeEl) {
+                let summary = [...matchedLogs, ...unmatchedLogs].join('  |  ');
+                badgeEl.innerText = summary || '⚠️ नाव + वजन स्पष्ट बोला (उदा. पोपट 12.5)';
+                badgeEl.style.color = unmatchedLogs.length > 0 && matchedLogs.length === 0 ? '#dc2626' : '#059669';
+            }
+            return { matchedLogs, unmatchedLogs };
+        }
+
+        function applyBulkVoiceFromInput() {
+            let inp = document.getElementById('bulkVoiceManualInput');
+            if (!inp) return;
+            let txt = inp.value.trim();
+            if (!txt) return;
+            applyBulkVoiceText(txt);
+            inp.value = '';
+        }
+
+        function stopBulkVoice() {
+            bulkVoiceActive = false;
+            clearTimeout(bulkVoiceRestartTimer);
+            bulkVoicePendingName = '';
+            if (bulkVoiceRecognition) {
+                try { bulkVoiceRecognition.onend = null; bulkVoiceRecognition.stop(); } catch (e) { }
+                bulkVoiceRecognition = null;
+            }
+            let btn = document.getElementById('bulkVoiceBtn');
+            if (btn) {
+                btn.classList.remove('voice-btn-listening');
+                btn.innerText = '🎤 Voice भरा';
+            }
+        }
+
+        function toggleBulkVoice() {
+            let boxEl = document.getElementById('bulkVoiceBox');
+            if (boxEl) boxEl.style.display = 'block';
+            if (bulkVoiceActive) {
+                stopBulkVoice();
+                return;
+            }
+
+            let SpeechRec = (typeof window !== 'undefined') && (window.SpeechRecognition || window.webkitSpeechRecognition);
+            if (!SpeechRec) {
+                let heardEl = document.getElementById('bulkVoiceHeard');
+                if (heardEl) heardEl.innerText = '⚠️ थेट ब्राउझर माईक उपलब्ध नाही — खालील बॉक्समध्ये कीबोर्डचा 🎤 माईक वापरा!';
+                let mInp = document.getElementById('bulkVoiceManualInput');
+                if (mInp) mInp.focus();
+                return;
+            }
+
+            let isIOS = (typeof navigator !== 'undefined') && /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+            bulkVoiceActive = true;
+            bulkVoiceQuickEndCount = 0;
+
+            let btn = document.getElementById('bulkVoiceBtn');
+            if (btn) {
+                btn.classList.add('voice-btn-listening');
+                btn.innerText = '🔴 ऐकत आहे... (थांबवा)';
+            }
+
+            const startRecInstance = () => {
+                if (!bulkVoiceActive) return;
+                try {
+                    let rec = new SpeechRec();
+                    bulkVoiceRecognition = rec;
+                    rec.lang = 'mr-IN';
+                    rec.interimResults = true;
+                    rec.continuous = !isIOS;
+                    bulkVoiceStartedAt = Date.now();
+
+                    rec.onstart = () => {
+                        let heardEl = document.getElementById('bulkVoiceHeard');
+                        if (heardEl) heardEl.innerText = '🔴 बोला (उदा. "पोपट १२.५", "सौदी १०")...';
+                    };
+
+                    rec.onresult = (ev) => {
+                        bulkVoiceQuickEndCount = 0;
+                        let interimTxt = '';
+                        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+                            let tr = (ev.results[i][0] && ev.results[i][0].transcript) ? ev.results[i][0].transcript : '';
+                            if (ev.results[i].isFinal) {
+                                if (tr.trim()) applyBulkVoiceText(tr.trim());
+                            } else {
+                                interimTxt += tr;
+                            }
+                        }
+                        if (interimTxt.trim()) {
+                            let heardEl = document.getElementById('bulkVoiceHeard');
+                            if (heardEl) heardEl.innerText = `🗣️ ऐकत आहे: "${interimTxt.trim()}"...`;
+                        }
+                    };
+
+                    rec.onerror = (ev) => {
+                        let err = ev && ev.error ? ev.error : '';
+                        let heardEl = document.getElementById('bulkVoiceHeard');
+                        if (err === 'not-allowed' || err === 'service-not-allowed') {
+                            stopBulkVoice();
+                            if (heardEl) heardEl.innerText = '🔒 माईक परवानगी बंद आहे (https:// वापरा किंवा खालील कीबोर्ड 🎤 वापरा).';
+                            return;
+                        }
+                    };
+
+                    rec.onend = () => {
+                        if (!bulkVoiceActive) return;
+                        let elapsed = Date.now() - bulkVoiceStartedAt;
+                        if (elapsed < 450) bulkVoiceQuickEndCount++;
+                        else bulkVoiceQuickEndCount = 0;
+
+                        if (isIOS || bulkVoiceQuickEndCount >= 3) {
+                            stopBulkVoice();
+                            let heardEl = document.getElementById('bulkVoiceHeard');
+                            if (heardEl && !heardEl.innerText.startsWith('🗣️')) {
+                                heardEl.innerText = '📱 पुढील नाव बोलण्यासाठी पुन्हा "🎤 Voice भरा" दाबा किंवा खाली कीबोर्ड 🎤 वापरा.';
+                            }
+                            return;
+                        }
+                        bulkVoiceRestartTimer = setTimeout(startRecInstance, 250);
+                    };
+
+                    rec.start();
+                } catch (e) {
+                    stopBulkVoice();
+                    let heardEl = document.getElementById('bulkVoiceHeard');
+                    if (heardEl) heardEl.innerText = '⚠️ माईक सुरू होऊ शकला नाही — खालील कीबोर्ड 🎤 वापरा.';
+                }
+            };
+
+            startRecInstance();
+        }
+        // --- 🌟 END VOICE BULK WEIGHT ENTRY ENGINE 🌟 ---
 
         function initProfit() {
             let data = getData().filter(e => e && e.type === 'crop' && e.date);
