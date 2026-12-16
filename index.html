@@ -1536,13 +1536,17 @@
                     <div id="bulkVoiceBox"
                         style="display:none; background:#f0f9ff; border:1.5px solid #bae6fd; border-radius:10px; padding:8px 10px; margin-bottom:10px;">
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
-                            <span id="bulkVoiceHeard" style="font-size:12px; font-weight:700; color:#0369a1;">🎤 बोला: उदा. "पोपट १२.५, सौदी १०" किंवा "२ नंबर १५"</span>
-                            <span id="bulkVoiceMatchBadge" style="font-size:11.5px; font-weight:800; color:#059669;"></span>
+                            <span id="bulkVoiceHeard" style="font-size:12px; font-weight:700; color:#0369a1; flex:1; min-width:180px;">🎤 बोला: उदा. "पोपट १२.५, सौदी १०" किंवा "२ नंबर १५"</span>
+                            <button type="button" id="bulkVoiceLangBtn" class="small-btn"
+                                style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 8px; font-size:11px; font-weight:800; border-radius:6px; white-space:nowrap;"
+                                onclick="cycleBulkVoiceLang()">🌐 मराठी (mr-IN)</button>
                         </div>
+                        <div id="bulkVoiceMatchBadge" style="font-size:11.5px; font-weight:800; color:#059669; margin-bottom:6px;"></div>
                         <div style="display:flex; gap:6px; align-items:center;">
                             <input type="text" id="bulkVoiceManualInput" class="input-field"
-                                placeholder="iPhone कीबोर्ड 🎤 किंवा टाइप: उदा. पोपट 12.5 सौदी 10"
+                                placeholder="iPhone कीबोर्ड 🎤 दाबून बोला (आपोआप भरेल)..."
                                 style="flex:1; margin:0; padding:6px 10px; font-size:12.5px; border-radius:7px;"
+                                oninput="scheduleBulkVoiceAutoApply()"
                                 onkeydown="if(event.key==='Enter'){event.preventDefault(); applyBulkVoiceFromInput();}">
                             <button type="button" class="small-btn bg-gradient-green"
                                 style="padding:7px 11px; font-size:12px; border-radius:7px; font-weight:800; white-space:nowrap;"
@@ -4857,6 +4861,13 @@
         let bulkVoiceStartedAt = 0;
         let bulkVoiceQuickEndCount = 0;
         let bulkVoiceRestartTimer = null;
+        let bulkVoiceManualTimer = null;
+        let bulkVoiceLang = (/iPhone|iPad|iPod/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '')) ? 'hi-IN' : 'mr-IN';
+        const BULK_VOICE_LANGS = [
+            { code: 'mr-IN', label: '🌐 मराठी (mr-IN)' },
+            { code: 'hi-IN', label: '🌐 हिंदी (iPhone साठी)' },
+            { code: 'en-IN', label: '🌐 English (India)' }
+        ];
 
         function convertVoiceNumbers(rawText) {
             if (!rawText) return '';
@@ -5093,12 +5104,42 @@
         }
 
         function applyBulkVoiceFromInput() {
+            clearTimeout(bulkVoiceManualTimer);
             let inp = document.getElementById('bulkVoiceManualInput');
             if (!inp) return;
             let txt = inp.value.trim();
             if (!txt) return;
             applyBulkVoiceText(txt);
             inp.value = '';
+        }
+
+        function scheduleBulkVoiceAutoApply() {
+            clearTimeout(bulkVoiceManualTimer);
+            bulkVoiceManualTimer = setTimeout(() => {
+                let inp = document.getElementById('bulkVoiceManualInput');
+                if (!inp) return;
+                let txt = inp.value.trim();
+                if (!txt) return;
+                let parsed = parseBulkVoiceCommands(txt);
+                if (parsed.actions.length > 0 && !parsed.trailingQuery) {
+                    applyBulkVoiceText(txt);
+                    inp.value = '';
+                }
+            }, 1100);
+        }
+
+        function cycleBulkVoiceLang(explicitCode) {
+            let idx = BULK_VOICE_LANGS.findIndex(l => l.code === bulkVoiceLang);
+            let nextObj = explicitCode
+                ? (BULK_VOICE_LANGS.find(l => l.code === explicitCode) || BULK_VOICE_LANGS[0])
+                : BULK_VOICE_LANGS[(idx + 1) % BULK_VOICE_LANGS.length];
+            bulkVoiceLang = nextObj.code;
+            let btn = document.getElementById('bulkVoiceLangBtn');
+            if (btn) btn.innerText = nextObj.label;
+            if (bulkVoiceActive) {
+                stopBulkVoice();
+                toggleBulkVoice();
+            }
         }
 
         function stopBulkVoice() {
@@ -5119,21 +5160,33 @@
         function toggleBulkVoice() {
             let boxEl = document.getElementById('bulkVoiceBox');
             if (boxEl) boxEl.style.display = 'block';
+            let lBtn = document.getElementById('bulkVoiceLangBtn');
+            if (lBtn) {
+                let curObj = BULK_VOICE_LANGS.find(l => l.code === bulkVoiceLang);
+                if (curObj) lBtn.innerText = curObj.label;
+            }
             if (bulkVoiceActive) {
                 stopBulkVoice();
                 return;
             }
 
+            let isIOS = (typeof navigator !== 'undefined') && /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+            let isFileProto = (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:');
+            let isStandalonePWA = (typeof window !== 'undefined' && window.navigator && window.navigator.standalone === true);
             let SpeechRec = (typeof window !== 'undefined') && (window.SpeechRecognition || window.webkitSpeechRecognition);
-            if (!SpeechRec) {
+
+            if (!SpeechRec || (isIOS && (isFileProto || isStandalonePWA))) {
                 let heardEl = document.getElementById('bulkVoiceHeard');
-                if (heardEl) heardEl.innerText = '⚠️ थेट ब्राउझर माईक उपलब्ध नाही — खालील बॉक्समध्ये कीबोर्डचा 🎤 माईक वापरा!';
+                if (heardEl) {
+                    if (isIOS && isFileProto) heardEl.innerText = '⚠️ iPhone मध्ये file:// वर थेट माईक ब्लॉक असतो — खालील बॉक्सवर टॅप करून iPhone कीबोर्डचा 🎤 माईक वापरा!';
+                    else if (isIOS && isStandalonePWA) heardEl.innerText = '📱 Home Screen अ‍ॅप मध्ये Apple माईक ब्लॉक करते — खालील बॉक्सवर टॅप करून कीबोर्ड 🎤 वापरा (किंवा Safari मधून उघडा)!';
+                    else heardEl.innerText = '⚠️ थेट ब्राउझर माईक उपलब्ध नाही — खालील बॉक्समध्ये कीबोर्डचा 🎤 माईक वापरा!';
+                }
                 let mInp = document.getElementById('bulkVoiceManualInput');
                 if (mInp) mInp.focus();
                 return;
             }
 
-            let isIOS = (typeof navigator !== 'undefined') && /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
             bulkVoiceActive = true;
             bulkVoiceQuickEndCount = 0;
 
@@ -5148,14 +5201,14 @@
                 try {
                     let rec = new SpeechRec();
                     bulkVoiceRecognition = rec;
-                    rec.lang = 'mr-IN';
+                    rec.lang = bulkVoiceLang || 'mr-IN';
                     rec.interimResults = true;
                     rec.continuous = !isIOS;
                     bulkVoiceStartedAt = Date.now();
 
                     rec.onstart = () => {
                         let heardEl = document.getElementById('bulkVoiceHeard');
-                        if (heardEl) heardEl.innerText = '🔴 बोला (उदा. "पोपट १२.५", "सौदी १०")...';
+                        if (heardEl) heardEl.innerText = `🔴 बोला (${bulkVoiceLang})... उदा. "पोपट १२.५", "सौदी १०"`;
                     };
 
                     rec.onresult = (ev) => {
@@ -5178,9 +5231,24 @@
                     rec.onerror = (ev) => {
                         let err = ev && ev.error ? ev.error : '';
                         let heardEl = document.getElementById('bulkVoiceHeard');
-                        if (err === 'not-allowed' || err === 'service-not-allowed') {
+                        if ((err === 'service-not-allowed' || err === 'language-not-supported') && isIOS && bulkVoiceLang === 'mr-IN') {
+                            // Apple iOS Safari often blocks mr-IN in SpeechRecognition even when permissions are on; try hi-IN automatically
+                            bulkVoiceLang = 'hi-IN';
+                            let lBtn = document.getElementById('bulkVoiceLangBtn');
+                            if (lBtn) lBtn.innerText = '🌐 हिंदी (iPhone साठी)';
+                            try { rec.onend = null; rec.stop(); } catch (e) { }
+                            bulkVoiceRestartTimer = setTimeout(startRecInstance, 80);
+                            return;
+                        }
+                        if (err === 'not-allowed' || err === 'service-not-allowed' || err === 'language-not-supported') {
                             stopBulkVoice();
-                            if (heardEl) heardEl.innerText = '🔒 माईक परवानगी बंद आहे (https:// वापरा किंवा खालील कीबोर्ड 🎤 वापरा).';
+                            if (heardEl) {
+                                heardEl.innerText = isIOS
+                                    ? `🔒 iPhone Safari (${err}) — खालील बॉक्सवर टॅप करून कीबोर्ड 🎤 दाबून बोला (तसेच Settings > Siri चालू ठेवा).`
+                                    : `🔒 माईक परवानगी बंद आहे (${err}) — खालील कीबोर्ड 🎤 वापरा.`;
+                            }
+                            let mInp = document.getElementById('bulkVoiceManualInput');
+                            if (mInp) mInp.focus();
                             return;
                         }
                     };
