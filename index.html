@@ -1535,23 +1535,18 @@
                     </div>
                     <div id="bulkVoiceBox"
                         style="display:none; background:#f0f9ff; border:1.5px solid #bae6fd; border-radius:10px; padding:8px 10px; margin-bottom:10px;">
-                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
-                            <span id="bulkVoiceHeard" style="font-size:12px; font-weight:700; color:#0369a1; flex:1; min-width:180px;">🎤 बोला: उदा. "पोपट १२.५, सौदी १०" किंवा "२ नंबर १५"</span>
-                            <button type="button" id="bulkVoiceLangBtn" class="small-btn"
-                                style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 8px; font-size:11px; font-weight:800; border-radius:6px; white-space:nowrap;"
-                                onclick="cycleBulkVoiceLang()">🌐 मराठी (mr-IN)</button>
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px; flex-wrap:wrap;">
+                            <span id="bulkVoiceHeard" style="font-size:12px; font-weight:700; color:#0369a1; flex:1; min-width:170px;">🎤 बोला: उदा. "पोपट १२.५, सौदी १०" किंवा "२ नंबर १५"</span>
+                            <div style="display:flex; gap:5px; align-items:center;">
+                                <button type="button" id="bulkVoiceLangBtn" class="small-btn"
+                                    style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 8px; font-size:11px; font-weight:800; border-radius:6px; white-space:nowrap;"
+                                    onclick="cycleBulkVoiceLang()">🌐 मराठी</button>
+                                <button type="button" id="bulkVoiceAiBtn" class="small-btn"
+                                    style="background:#ede9fe; color:#5b21b6; border:1px solid #c4b5fd; padding:3px 8px; font-size:11px; font-weight:800; border-radius:6px; white-space:nowrap;"
+                                    onclick="setupBulkVoiceAiKey()">🔑 AI Mic (iPhone)</button>
+                            </div>
                         </div>
-                        <div id="bulkVoiceMatchBadge" style="font-size:11.5px; font-weight:800; color:#059669; margin-bottom:6px;"></div>
-                        <div style="display:flex; gap:6px; align-items:center;">
-                            <input type="text" id="bulkVoiceManualInput" class="input-field"
-                                placeholder="iPhone कीबोर्ड 🎤 दाबून बोला (आपोआप भरेल)..."
-                                style="flex:1; margin:0; padding:6px 10px; font-size:12.5px; border-radius:7px;"
-                                oninput="scheduleBulkVoiceAutoApply()"
-                                onkeydown="if(event.key==='Enter'){event.preventDefault(); applyBulkVoiceFromInput();}">
-                            <button type="button" class="small-btn bg-gradient-green"
-                                style="padding:7px 11px; font-size:12px; border-radius:7px; font-weight:800; white-space:nowrap;"
-                                onclick="applyBulkVoiceFromInput()">⚡ टाका</button>
-                        </div>
+                        <div id="bulkVoiceMatchBadge" style="font-size:11.5px; font-weight:800; color:#059669;"></div>
                     </div>
 
                     <div
@@ -3598,6 +3593,9 @@
         // Hydrate from IndexedDB asynchronously (handles cases where iPhone localStorage exceeded 5MB)
         idbGetAll().then(kv => {
             if (!kv || typeof kv !== 'object') return;
+            if (!safeLocalGet('geminiApiKey') && kv['geminiApiKey']) {
+                safeLocalSet('geminiApiKey', kv['geminiApiKey']);
+            }
             if (!safeLocalGet('smart_device_id') && kv['smart_device_id']) {
                 cachedDeviceId = kv['smart_device_id'];
                 safeLocalSet('smart_device_id', kv['smart_device_id']);
@@ -4861,7 +4859,11 @@
         let bulkVoiceStartedAt = 0;
         let bulkVoiceQuickEndCount = 0;
         let bulkVoiceRestartTimer = null;
-        let bulkVoiceManualTimer = null;
+        let bulkMediaRecorder = null;
+        let bulkMediaStream = null;
+        let bulkMediaChunks = [];
+        let bulkMediaActive = false;
+        let bulkMediaCanceled = false;
         let bulkVoiceLang = (/iPhone|iPad|iPod/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '')) ? 'hi-IN' : 'mr-IN';
         const BULK_VOICE_LANGS = [
             { code: 'mr-IN', label: '🌐 मराठी (mr-IN)' },
@@ -4875,8 +4877,8 @@
             // Convert Devanagari numerals (०-९) to ASCII
             const devDigits = '०१२३४५६७८९';
             t = t.replace(/[०-९]/g, ch => String(devDigits.indexOf(ch)));
-            // Normalize punctuation
-            t = t.replace(/[,;|/\n]+/g, ' ').replace(/[:]+/g, ' ');
+            // Normalize punctuation & hyphens between name and weight
+            t = t.replace(/[,;|/\n:—–-]+/g, ' ');
 
             // Handle compound मराठी fractions: साडे <X>, सव्वा <X>, पावणे <X>
             const resolveWordOrNum = (tok) => {
@@ -5103,49 +5105,202 @@
             return { matchedLogs, unmatchedLogs };
         }
 
-        function applyBulkVoiceFromInput() {
-            clearTimeout(bulkVoiceManualTimer);
-            let inp = document.getElementById('bulkVoiceManualInput');
-            if (!inp) return;
-            let txt = inp.value.trim();
-            if (!txt) return;
-            applyBulkVoiceText(txt);
-            inp.value = '';
+        function getSavedGeminiKey() {
+            return (safeLocalGet('geminiApiKey') || '').trim();
         }
 
-        function scheduleBulkVoiceAutoApply() {
-            clearTimeout(bulkVoiceManualTimer);
-            bulkVoiceManualTimer = setTimeout(() => {
-                let inp = document.getElementById('bulkVoiceManualInput');
-                if (!inp) return;
-                let txt = inp.value.trim();
-                if (!txt) return;
-                let parsed = parseBulkVoiceCommands(txt);
-                if (parsed.actions.length > 0 && !parsed.trailingQuery) {
-                    applyBulkVoiceText(txt);
-                    inp.value = '';
-                }
-            }, 1100);
-        }
-
-        function cycleBulkVoiceLang(explicitCode) {
-            let idx = BULK_VOICE_LANGS.findIndex(l => l.code === bulkVoiceLang);
-            let nextObj = explicitCode
-                ? (BULK_VOICE_LANGS.find(l => l.code === explicitCode) || BULK_VOICE_LANGS[0])
-                : BULK_VOICE_LANGS[(idx + 1) % BULK_VOICE_LANGS.length];
-            bulkVoiceLang = nextObj.code;
-            let btn = document.getElementById('bulkVoiceLangBtn');
-            if (btn) btn.innerText = nextObj.label;
-            if (bulkVoiceActive) {
-                stopBulkVoice();
-                toggleBulkVoice();
+        function refreshBulkVoiceBoxButtons() {
+            let lBtn = document.getElementById('bulkVoiceLangBtn');
+            if (lBtn) {
+                let curObj = BULK_VOICE_LANGS.find(l => l.code === bulkVoiceLang);
+                if (curObj) lBtn.innerText = curObj.label;
             }
+            let aiBtn = document.getElementById('bulkVoiceAiBtn');
+            if (aiBtn) {
+                let hasKey = Boolean(getSavedGeminiKey());
+                aiBtn.innerText = hasKey ? '🤖 AI Mic: ON' : '🔑 AI Mic (iPhone)';
+                aiBtn.style.background = hasKey ? '#dcfce7' : '#ede9fe';
+                aiBtn.style.color = hasKey ? '#166534' : '#5b21b6';
+                aiBtn.style.borderColor = hasKey ? '#86efac' : '#c4b5fd';
+            }
+        }
+
+        function setupBulkVoiceAiKey() {
+            let existing = getSavedGeminiKey();
+            let entered = prompt(
+                "📱 iPhone Safari साठी थेट '🎤 Voice भरा' (कीबोर्डशिवाय) चालू करण्यासाठी मोफत Google Gemini API Key टाका (१दाच सेट करावी लागते).\n\nबंद करायचे असल्यास रिकामे सोडून OK दाबा:",
+                existing
+            );
+            if (entered === null) return;
+            let trimmed = entered.trim();
+            if (!trimmed) {
+                safeLocalRemove('geminiApiKey');
+                idbDel('geminiApiKey');
+                refreshBulkVoiceBoxButtons();
+                alert("ℹ️ AI Mic Key काढली आहे. आता ब्राउझरचे मोफत Voice वापरले जाईल.");
+                return;
+            }
+            safeLocalSet('geminiApiKey', trimmed);
+            idbPut('geminiApiKey', trimmed);
+            refreshBulkVoiceBoxButtons();
+            let heardEl = document.getElementById('bulkVoiceHeard');
+            if (heardEl) heardEl.innerText = "✅ AI Mic सेट झाले! आता वरचे '🎤 Voice भरा' बटण दाबून बोला.";
+        }
+
+        function stopMediaTracks() {
+            if (bulkMediaStream) {
+                try { bulkMediaStream.getTracks().forEach(t => t.stop()); } catch (e) { }
+                bulkMediaStream = null;
+            }
+        }
+
+        function transcribeBulkAudioWithGemini(audioBlob, apiKey) {
+            let heardEl = document.getElementById('bulkVoiceHeard');
+            let badgeEl = document.getElementById('bulkVoiceMatchBadge');
+            if (heardEl) heardEl.innerText = '⏳ आवाज तपासत आहे...';
+
+            let farmerNames = Array.from(document.querySelectorAll('.bulk-weight-input'))
+                .map(inp => inp.getAttribute('data-name') || '')
+                .filter(Boolean);
+
+            const reader = new FileReader();
+            reader.onerror = () => {
+                if (heardEl) heardEl.innerText = '❌ ऑडिओ वाचता आला नाही — पुन्हा प्रयत्न करा.';
+            };
+            reader.onloadend = () => {
+                try {
+                    let dataUrl = String(reader.result || '');
+                    let base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+                    let rawMime = (audioBlob && audioBlob.type) ? audioBlob.type : 'audio/mp4';
+                    let cleanMime = rawMime.split(';')[0] || 'audio/mp4';
+
+                    let promptTxt =
+                        `Listen to this Marathi/Hindi voice note for flower mandi farmer weights.\n` +
+                        `Pending farmers list:\n${farmerNames.join(', ')}\n\n` +
+                        `Extract every spoken farmer name/serial number and weight (in kg) or rate (भाव/rate).\n` +
+                        `Return ONLY plain pairs separated by newlines like:\n` +
+                        `1. सौदी: 10.5\n` +
+                        `2. पोपट: 12\n` +
+                        `(Use exact farmer name from the list if matched; if rate is spoken return "भाव: <number>"; use decimal numbers like 10.5 for साडे दहा, 2.5 for अडीच, 0.5 for अर्धा. No extra explanation.)`;
+
+                    let url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(apiKey);
+                    fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{
+                                parts: [
+                                    { text: promptTxt },
+                                    { inlineData: { mimeType: cleanMime, data: base64Data } }
+                                ]
+                            }],
+                            generationConfig: { temperature: 0.1 }
+                        })
+                    })
+                    .then(r => r.json())
+                    .then(res => {
+                        if (res && res.error) {
+                            let errMsg = res.error.message || 'API Error';
+                            if (heardEl) heardEl.innerText = `❌ AI Mic त्रुटी: ${errMsg}`;
+                            return;
+                        }
+                        let aiTxt = (res && res.candidates && res.candidates[0] && res.candidates[0].content && res.candidates[0].content.parts)
+                            ? res.candidates[0].content.parts.map(p => p.text || '').join(' ').trim()
+                            : '';
+                        if (!aiTxt) {
+                            if (heardEl) heardEl.innerText = '⚠️ आवाज स्पष्ट ऐकू आला नाही — पुन्हा बोलून पहा.';
+                            if (badgeEl) badgeEl.innerText = '';
+                            return;
+                        }
+                        applyBulkVoiceText(aiTxt);
+                    })
+                    .catch(err => {
+                        if (heardEl) heardEl.innerText = '❌ इंटरनेट किंवा AI त्रुटी: ' + (err && err.message ? err.message : err);
+                    });
+                } catch (err) {
+                    if (heardEl) heardEl.innerText = '❌ ऑडिओ प्रोसेस त्रुटी: ' + (err && err.message ? err.message : err);
+                }
+            };
+            reader.readAsDataURL(audioBlob);
+        }
+
+        function startBulkMediaRecorderVoice(apiKey) {
+            let heardEl = document.getElementById('bulkVoiceHeard');
+            let btn = document.getElementById('bulkVoiceBtn');
+            if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+                if (heardEl) heardEl.innerText = '⚠️ या ब्राउझरमध्ये MediaRecorder माईक उपलब्ध नाही (https:// वापरा).';
+                return;
+            }
+            if (heardEl) heardEl.innerText = '⏳ माईक चालू होत आहे...';
+
+            navigator.mediaDevices.getUserMedia({ audio: true })
+                .then(stream => {
+                    bulkMediaStream = stream;
+                    bulkMediaChunks = [];
+                    let recOpts = undefined;
+                    if (typeof MediaRecorder.isTypeSupported === 'function') {
+                        if (MediaRecorder.isTypeSupported('audio/mp4')) recOpts = { mimeType: 'audio/mp4' };
+                        else if (MediaRecorder.isTypeSupported('audio/webm')) recOpts = { mimeType: 'audio/webm' };
+                    }
+                    let recorder = recOpts ? new MediaRecorder(stream, recOpts) : new MediaRecorder(stream);
+                    bulkMediaRecorder = recorder;
+                    bulkMediaActive = true;
+
+                    recorder.ondataavailable = (ev) => {
+                        if (ev && ev.data && ev.data.size > 0) bulkMediaChunks.push(ev.data);
+                    };
+                    recorder.onstop = () => {
+                        bulkMediaActive = false;
+                        if (btn) {
+                            btn.classList.remove('voice-btn-listening');
+                            btn.innerText = '🎤 Voice भरा';
+                        }
+                        let wasCanceled = bulkMediaCanceled;
+                        bulkMediaCanceled = false;
+                        let mime = recorder.mimeType || (bulkMediaChunks[0] && bulkMediaChunks[0].type) || 'audio/mp4';
+                        let blob = new Blob(bulkMediaChunks, { type: mime });
+                        bulkMediaChunks = [];
+                        bulkMediaRecorder = null;
+                        stopMediaTracks();
+                        if (wasCanceled) return;
+                        if (blob.size > 0) {
+                            transcribeBulkAudioWithGemini(blob, apiKey);
+                        } else if (heardEl) {
+                            heardEl.innerText = '⚠️ आवाज रेकॉर्ड झाला नाही — पुन्हा बोला.';
+                        }
+                    };
+
+                    recorder.start();
+                    if (btn) {
+                        btn.classList.add('voice-btn-listening');
+                        btn.innerText = '⏹️ बोलून झाले (भरा)';
+                    }
+                    if (heardEl) heardEl.innerText = '🔴 बोला (उदा. "पोपट १२.५, सौदी १०") आणि झाल्यावर लाल बटण दाबा!';
+                })
+                .catch(err => {
+                    bulkMediaActive = false;
+                    stopMediaTracks();
+                    if (btn) {
+                        btn.classList.remove('voice-btn-listening');
+                        btn.innerText = '🎤 Voice भरा';
+                    }
+                    if (heardEl) {
+                        heardEl.innerText = `🔒 माईक परवानगी मिळाली नाही (${err && err.name ? err.name : 'Blocked'}). Safari > aA > Website Settings > Microphone = Allow तपासा.`;
+                    }
+                });
         }
 
         function stopBulkVoice() {
             bulkVoiceActive = false;
             clearTimeout(bulkVoiceRestartTimer);
             bulkVoicePendingName = '';
+            if (bulkMediaRecorder && bulkMediaActive) {
+                bulkMediaCanceled = true;
+                try { bulkMediaRecorder.stop(); } catch (e) { bulkMediaCanceled = false; stopMediaTracks(); bulkMediaActive = false; }
+            } else {
+                stopMediaTracks();
+                bulkMediaActive = false;
+            }
             if (bulkVoiceRecognition) {
                 try { bulkVoiceRecognition.onend = null; bulkVoiceRecognition.stop(); } catch (e) { }
                 bulkVoiceRecognition = null;
@@ -5160,10 +5315,11 @@
         function toggleBulkVoice() {
             let boxEl = document.getElementById('bulkVoiceBox');
             if (boxEl) boxEl.style.display = 'block';
-            let lBtn = document.getElementById('bulkVoiceLangBtn');
-            if (lBtn) {
-                let curObj = BULK_VOICE_LANGS.find(l => l.code === bulkVoiceLang);
-                if (curObj) lBtn.innerText = curObj.label;
+            refreshBulkVoiceBoxButtons();
+
+            if (bulkMediaActive && bulkMediaRecorder) {
+                try { bulkMediaRecorder.stop(); } catch (e) { stopBulkVoice(); }
+                return;
             }
             if (bulkVoiceActive) {
                 stopBulkVoice();
@@ -5174,16 +5330,21 @@
             let isFileProto = (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:');
             let isStandalonePWA = (typeof window !== 'undefined' && window.navigator && window.navigator.standalone === true);
             let SpeechRec = (typeof window !== 'undefined') && (window.SpeechRecognition || window.webkitSpeechRecognition);
+            let aiKey = getSavedGeminiKey();
+
+            // On iPhone (or if browser SpeechRecognition unavailable), prefer direct MediaRecorder + Gemini AI Mic when API key is configured
+            if (aiKey && (isIOS || !SpeechRec || isStandalonePWA || isFileProto)) {
+                startBulkMediaRecorderVoice(aiKey);
+                return;
+            }
 
             if (!SpeechRec || (isIOS && (isFileProto || isStandalonePWA))) {
                 let heardEl = document.getElementById('bulkVoiceHeard');
                 if (heardEl) {
-                    if (isIOS && isFileProto) heardEl.innerText = '⚠️ iPhone मध्ये file:// वर थेट माईक ब्लॉक असतो — खालील बॉक्सवर टॅप करून iPhone कीबोर्डचा 🎤 माईक वापरा!';
-                    else if (isIOS && isStandalonePWA) heardEl.innerText = '📱 Home Screen अ‍ॅप मध्ये Apple माईक ब्लॉक करते — खालील बॉक्सवर टॅप करून कीबोर्ड 🎤 वापरा (किंवा Safari मधून उघडा)!';
-                    else heardEl.innerText = '⚠️ थेट ब्राउझर माईक उपलब्ध नाही — खालील बॉक्समध्ये कीबोर्डचा 🎤 माईक वापरा!';
+                    if (isIOS && isFileProto) heardEl.innerText = '⚠️ iPhone मध्ये file:// वर Apple Speech बंद असते — https:// वापरा किंवा वरचे "🔑 AI Mic (iPhone)" सेट करा!';
+                    else if (isIOS && isStandalonePWA) heardEl.innerText = '📱 Home Screen अ‍ॅप मध्ये Apple Speech बंद असते — थेट Safari मध्ये उघडा किंवा "🔑 AI Mic (iPhone)" सेट करा!';
+                    else heardEl.innerText = '⚠️ या ब्राउझरमध्ये थेट Speech उपलब्ध नाही — "🔑 AI Mic (iPhone)" सेट करा.';
                 }
-                let mInp = document.getElementById('bulkVoiceManualInput');
-                if (mInp) mInp.focus();
                 return;
             }
 
@@ -5231,24 +5392,17 @@
                     rec.onerror = (ev) => {
                         let err = ev && ev.error ? ev.error : '';
                         let heardEl = document.getElementById('bulkVoiceHeard');
-                        if ((err === 'service-not-allowed' || err === 'language-not-supported') && isIOS && bulkVoiceLang === 'mr-IN') {
-                            // Apple iOS Safari often blocks mr-IN in SpeechRecognition even when permissions are on; try hi-IN automatically
-                            bulkVoiceLang = 'hi-IN';
-                            let lBtn = document.getElementById('bulkVoiceLangBtn');
-                            if (lBtn) lBtn.innerText = '🌐 हिंदी (iPhone साठी)';
-                            try { rec.onend = null; rec.stop(); } catch (e) { }
-                            bulkVoiceRestartTimer = setTimeout(startRecInstance, 80);
-                            return;
-                        }
                         if (err === 'not-allowed' || err === 'service-not-allowed' || err === 'language-not-supported') {
                             stopBulkVoice();
+                            if (aiKey) {
+                                startBulkMediaRecorderVoice(aiKey);
+                                return;
+                            }
                             if (heardEl) {
                                 heardEl.innerText = isIOS
-                                    ? `🔒 iPhone Safari (${err}) — खालील बॉक्सवर टॅप करून कीबोर्ड 🎤 दाबून बोला (तसेच Settings > Siri चालू ठेवा).`
-                                    : `🔒 माईक परवानगी बंद आहे (${err}) — खालील कीबोर्ड 🎤 वापरा.`;
+                                    ? `🔒 Apple Safari (${err}) थेट माईक ब्लॉक करत आहे — वरील "🔑 AI Mic (iPhone)" सेट करा (१००% चालेल)!`
+                                    : `🔒 माईक परवानगी बंद आहे (${err}).`;
                             }
-                            let mInp = document.getElementById('bulkVoiceManualInput');
-                            if (mInp) mInp.focus();
                             return;
                         }
                     };
@@ -5263,7 +5417,7 @@
                             stopBulkVoice();
                             let heardEl = document.getElementById('bulkVoiceHeard');
                             if (heardEl && !heardEl.innerText.startsWith('🗣️')) {
-                                heardEl.innerText = '📱 पुढील नाव बोलण्यासाठी पुन्हा "🎤 Voice भरा" दाबा किंवा खाली कीबोर्ड 🎤 वापरा.';
+                                heardEl.innerText = '📱 पुढील नाव बोलण्यासाठी पुन्हा "🎤 Voice भरा" दाबा.';
                             }
                             return;
                         }
@@ -5274,7 +5428,7 @@
                 } catch (e) {
                     stopBulkVoice();
                     let heardEl = document.getElementById('bulkVoiceHeard');
-                    if (heardEl) heardEl.innerText = '⚠️ माईक सुरू होऊ शकला नाही — खालील कीबोर्ड 🎤 वापरा.';
+                    if (heardEl) heardEl.innerText = '⚠️ माईक सुरू होऊ शकला नाही — "🔑 AI Mic (iPhone)" सेट करा.';
                 }
             };
 
