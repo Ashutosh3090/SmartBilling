@@ -295,6 +295,76 @@
             transform: translateY(-1px);
         }
 
+        .date-nav-wrap {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            width: 100%;
+        }
+
+        .date-nav-wrap input[type="date"] {
+            flex: 1;
+            min-width: 118px;
+        }
+
+        .date-step-btn {
+            background: #eef2ff;
+            border: 1.5px solid #c7d2fe;
+            color: #4338ca;
+            padding: 0 9px;
+            height: 40px;
+            border-radius: 10px;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.15s ease;
+        }
+
+        .date-step-btn:hover {
+            background: #e0e7ff;
+        }
+
+        .date-step-btn:active {
+            transform: scale(0.95);
+        }
+
+        .name-lock-wrap {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            width: 100%;
+        }
+
+        .name-lock-wrap input {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .name-lock-btn {
+            background: #f1f5f9;
+            border: 1.5px solid #cbd5e1;
+            color: #64748b;
+            width: 42px;
+            height: 40px;
+            border-radius: 10px;
+            font-size: 16px;
+            cursor: pointer;
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.15s ease;
+        }
+
+        .name-lock-btn:active {
+            transform: scale(0.95);
+        }
+
         .crop-live-total-box {
             background: linear-gradient(135deg, #eef2ff, #e0e7ff);
             border: 1.5px dashed #6366f1;
@@ -1380,17 +1450,26 @@
                     </div>
 
                     <div class="input-row">
-                        <div class="input-group" style="flex: 1; min-width: 120px;">
+                        <div class="input-group" style="flex: 1.3; min-width: 215px;">
                             <label>📅 तारीख (Date):</label>
-                            <input type="date" id="dateInput" onchange="onDateChange()">
+                            <div class="date-nav-wrap">
+                                <button type="button" class="date-step-btn" onclick="shiftDateInput('dateInput', -1)" title="मागील दिवस">◀</button>
+                                <input type="date" id="dateInput" onchange="onDateChange()">
+                                <button type="button" class="date-step-btn" onclick="shiftDateInput('dateInput', 1)" title="पुढचा दिवस (Next)">Next ▶</button>
+                            </div>
                         </div>
-                        <div class="input-group" style="flex: 2;">
+                        <div class="input-group" style="flex: 1.7; min-width: 195px;">
                             <label>👤 शेतकऱ्याचे नाव (Farmer Name):</label>
-                            <div style="position: relative; width: 100%;">
-                                <input type="text" id="farmerName" list="farmerList"
-                                    onclick="try{this.showPicker()}catch(e){}" placeholder="नाव शोधा किंवा नंबर टाका..."
-                                    onchange="autoSelectFarmerName()"
-                                    onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('weight').focus();}">
+                            <div class="name-lock-wrap">
+                                <div style="position: relative; flex: 1; min-width: 0;">
+                                    <input type="text" id="farmerName" list="farmerList"
+                                        onclick="try{this.showPicker()}catch(e){}" placeholder="नाव शोधा किंवा नंबर टाका..."
+                                        onchange="autoSelectFarmerName()"
+                                        onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('weight').focus();}">
+                                </div>
+                                <button type="button" id="farmerNameLockBtn" class="name-lock-btn"
+                                    onclick="toggleEntryNameLock('farmer')"
+                                    title="नाव लॉक करा (तारीख बदलली तरी नाव तसेच राहील)">🔓</button>
                             </div>
                             <datalist id="farmerList"></datalist>
                         </div>
@@ -1512,10 +1591,14 @@
                     <div class="section-box"
                         style="background:#fff; border:1px solid #bae6fd; box-shadow:0 2px 4px rgba(14,165,233,0.1); padding:10px; margin-bottom:12px;">
                         <div class="input-row" style="margin-bottom:0;">
-                            <div class="input-group" style="flex:1;">
+                            <div class="input-group" style="flex:1.4; min-width:215px;">
                                 <label style="font-size:12px; color:#475569; font-weight:700;">तारीख:</label>
-                                <input type="date" id="bulkDate" class="input-field"
-                                    style="margin:0; padding:8px; font-size:13px;" onchange="onBulkDateChange()">
+                                <div class="date-nav-wrap">
+                                    <button type="button" class="date-step-btn" style="height:36px;" onclick="shiftDateInput('bulkDate', -1)" title="मागील दिवस">◀</button>
+                                    <input type="date" id="bulkDate" class="input-field"
+                                        style="margin:0; padding:7px 8px; font-size:13px;" onchange="onBulkDateChange()">
+                                    <button type="button" class="date-step-btn" style="height:36px;" onclick="shiftDateInput('bulkDate', 1)" title="पुढचा दिवस (Next)">Next ▶</button>
+                                </div>
                             </div>
                             <div class="input-group" style="flex:1;">
                                 <label style="font-size:12px; color:#475569; font-weight:700;">भाव (Rate):</label>
@@ -1916,8 +1999,12 @@
                                             onclick="setOtherFQuickDate('yesterday')">◀ काल</button>
                                     </div>
                                 </div>
-                                <input type="date" id="otherFDate" class="input-field"
-                                    style="margin:0; padding:8px 12px; font-size:14px;" onchange="onOtherFDateChange()">
+                                <div class="date-nav-wrap">
+                                    <button type="button" class="date-step-btn" style="height:38px;" onclick="shiftDateInput('otherFDate', -1)" title="मागील दिवस">◀</button>
+                                    <input type="date" id="otherFDate" class="input-field"
+                                        style="margin:0; padding:8px 10px; font-size:14px;" onchange="onOtherFDateChange()">
+                                    <button type="button" class="date-step-btn" style="height:38px;" onclick="shiftDateInput('otherFDate', 1)" title="पुढचा दिवस (Next)">Next ▶</button>
+                                </div>
                             </div>
                             <div class="input-group" style="flex:1.5;">
                                 <label style="font-size:12px; font-weight:700; color:#475569;">शेतकऱ्याचे नाव:</label>
@@ -2402,19 +2489,28 @@
                     <div class="section-box"
                         style="background:#fff; border:1px solid #fed7aa; border-radius:16px; padding:15px; margin-bottom:12px;">
                         <div class="input-row">
-                            <div class="input-group" style="flex:1;">
+                            <div class="input-group" style="flex:1.3; min-width:215px;">
                                 <label style="font-weight:700; color:#475569; font-size:12px;">📅 तारीख (Date):</label>
-                                <input type="date" id="merDate"
-                                    onchange="onMerDateOrTypeChange(); renderMerHubLiveStats(); renderMerHubTodayEntries();"
-                                    style="border-radius:10px; font-weight:600;">
+                                <div class="date-nav-wrap">
+                                    <button type="button" class="date-step-btn" onclick="shiftDateInput('merDate', -1)" title="मागील दिवस">◀</button>
+                                    <input type="date" id="merDate"
+                                        onchange="onMerDateOrTypeChange(); renderMerHubLiveStats(); renderMerHubTodayEntries();"
+                                        style="border-radius:10px; font-weight:600;">
+                                    <button type="button" class="date-step-btn" onclick="shiftDateInput('merDate', 1)" title="पुढचा दिवस (Next)">Next ▶</button>
+                                </div>
                             </div>
-                            <div class="input-group" style="flex:2;">
+                            <div class="input-group" style="flex:1.7; min-width:195px;">
                                 <label style="font-weight:700; color:#475569; font-size:12px;">🏢 व्यापाऱ्याचे नाव
                                     (Trader):</label>
-                                <input type="text" id="merName" list="merchantList"
-                                    placeholder="नाव शोधा किंवा निवडा..."
-                                    style="border-radius:10px; font-weight:700; color:#1e293b;"
-                                    onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('merWeight').focus();}">
+                                <div class="name-lock-wrap">
+                                    <input type="text" id="merName" list="merchantList"
+                                        placeholder="नाव शोधा किंवा निवडा..."
+                                        style="border-radius:10px; font-weight:700; color:#1e293b;"
+                                        onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('merWeight').focus();}">
+                                    <button type="button" id="merNameLockBtn" class="name-lock-btn"
+                                        onclick="toggleEntryNameLock('trader')"
+                                        title="नाव लॉक करा (तारीख बदलली तरी नाव तसेच राहील)">🔓</button>
+                                </div>
                                 <datalist id="merchantList"></datalist>
                             </div>
                         </div>
@@ -2574,8 +2670,7 @@
                 <div class="close-icon" onclick="closeModal('merJamaModal')">✕</div>
                 <h3 style="color: var(--success);">💸 व्यापारी जमा</h3>
                 <div class="section-box" style="border: none; background: #ecfdf5;">
-                    <div class="input-group" style="margin-bottom: 15px;"><label>तारीख (Date):</label><input type="date"
-                            id="merJamaDateOut"></div>
+                    <div class="input-group" style="margin-bottom: 15px;"><label>तारीख (Date):</label><div class="date-nav-wrap"><button type="button" class="date-step-btn" onclick="shiftDateInput('merJamaDateOut', -1)" title="मागील दिवस">◀</button><input type="date" id="merJamaDateOut"><button type="button" class="date-step-btn" onclick="shiftDateInput('merJamaDateOut', 1)" title="पुढचा दिवस (Next)">Next ▶</button></div></div>
                     <div class="input-group" style="margin-bottom: 15px;"><label>व्यापाऱ्याचे नाव:</label><input
                             type="text" id="merJamaNameOut" list="merchantList" placeholder="नाव निवडा..."></div>
                     <div class="input-group" style="margin-bottom: 15px;"><label>जमा रक्कम (₹):</label><input
@@ -2766,7 +2861,7 @@
                 <h3 style="color: var(--bag-color);">🎒 Bags Tracker</h3>
                 <div class="section-box" style="background:#fce7f3;">
                     <div class="input-row">
-                        <div class="input-group"><label>Date:</label><input type="date" id="bagDate"></div>
+                        <div class="input-group" style="min-width:210px;"><label>Date:</label><div class="date-nav-wrap"><button type="button" class="date-step-btn" onclick="shiftDateInput('bagDate', -1)" title="मागील दिवस">◀</button><input type="date" id="bagDate"><button type="button" class="date-step-btn" onclick="shiftDateInput('bagDate', 1)" title="पुढचा दिवस (Next)">Next ▶</button></div></div>
                         <div class="input-group" style="flex:2;"><label>Name:</label><input type="text" id="bagName"
                                 list="bagPersonList" placeholder="Search..."><datalist id="bagPersonList"></datalist>
                         </div>
@@ -2801,8 +2896,7 @@
                 <div class="close-icon" onclick="closeModal('bagJamaModal')">✕</div>
                 <h3 style="color: var(--success);">💸 पोती जमा</h3>
                 <div class="section-box" style="background: #ecfdf5;">
-                    <div class="input-group" style="margin-bottom: 15px;"><label>तारीख:</label><input type="date"
-                            id="bagJamaDateOut"></div>
+                    <div class="input-group" style="margin-bottom: 15px;"><label>तारीख:</label><div class="date-nav-wrap"><button type="button" class="date-step-btn" onclick="shiftDateInput('bagJamaDateOut', -1)" title="मागील दिवस">◀</button><input type="date" id="bagJamaDateOut"><button type="button" class="date-step-btn" onclick="shiftDateInput('bagJamaDateOut', 1)" title="पुढचा दिवस (Next)">Next ▶</button></div></div>
                     <div class="input-group" style="margin-bottom: 15px;"><label>नाव:</label><input type="text"
                             id="bagJamaNameOut" list="bagPersonList"></div>
                     <div class="input-group" style="margin-bottom: 20px;"><label>जमा (₹):</label><input type="number"
@@ -3043,7 +3137,11 @@
                     style="background:#fef2f2; border: 1px solid #fecaca; border-radius: var(--radius-lg); padding: 20px;">
                     <div class="input-group" style="margin-bottom: 15px;">
                         <label style="color: #b91c1c; font-weight: 600;">Date:</label>
-                        <input type="date" id="advDate" style="border: 1px solid #fca5a5; background: #fff;">
+                        <div class="date-nav-wrap">
+                            <button type="button" class="date-step-btn" style="background:#fee2e2; border-color:#fca5a5; color:#b91c1c;" onclick="shiftDateInput('advDate', -1)" title="मागील दिवस">◀</button>
+                            <input type="date" id="advDate" style="border: 1px solid #fca5a5; background: #fff;">
+                            <button type="button" class="date-step-btn" style="background:#fee2e2; border-color:#fca5a5; color:#b91c1c;" onclick="shiftDateInput('advDate', 1)" title="पुढचा दिवस (Next)">Next ▶</button>
+                        </div>
                     </div>
                     <div class="input-group" style="margin-bottom: 15px;">
                         <label style="color: #b91c1c; font-weight: 600;">Name:</label>
@@ -6241,6 +6339,49 @@
             }
         }
 
+        const lockedEntryNames = { farmer: false, trader: false };
+
+        function shiftDateInput(inputId, deltaDays, onChangedCb) {
+            let el = document.getElementById(inputId);
+            if (!el) return;
+            let base = el.value ? new Date(el.value + 'T00:00:00') : new Date();
+            if (isNaN(base.getTime())) base = new Date();
+            base.setDate(base.getDate() + deltaDays);
+            let y = base.getFullYear();
+            let m = String(base.getMonth() + 1).padStart(2, '0');
+            let d = String(base.getDate()).padStart(2, '0');
+            el.value = `${y}-${m}-${d}`;
+            if (typeof onChangedCb === 'function') onChangedCb();
+            else if (typeof el.onchange === 'function') el.onchange();
+        }
+
+        function updateEntryNameLockUI(key) {
+            const cfg = {
+                farmer: { btnId: 'farmerNameLockBtn', inputId: 'farmerName' },
+                trader: { btnId: 'merNameLockBtn', inputId: 'merName' }
+            }[key];
+            if (!cfg) return;
+            let isLocked = Boolean(lockedEntryNames[key]);
+            let btn = document.getElementById(cfg.btnId);
+            let inp = document.getElementById(cfg.inputId);
+            if (btn) {
+                btn.innerText = isLocked ? '🔒' : '🔓';
+                btn.title = isLocked ? 'नाव लॉक आहे (Unlock करण्यासाठी दाबा)' : 'नाव लॉक करा (तारीख बदलली तरी नाव तसेच राहील)';
+                btn.style.background = isLocked ? '#fef3c7' : '#f1f5f9';
+                btn.style.borderColor = isLocked ? '#f59e0b' : '#cbd5e1';
+                btn.style.color = isLocked ? '#b45309' : '#64748b';
+            }
+            if (inp) {
+                inp.style.background = isLocked ? '#fffbeb' : '';
+                inp.style.borderColor = isLocked ? '#f59e0b' : '';
+            }
+        }
+
+        function toggleEntryNameLock(key) {
+            lockedEntryNames[key] = !lockedEntryNames[key];
+            updateEntryNameLockUI(key);
+        }
+
         function setQuickDate(which) {
             let d = new Date();
             if (which === 'yesterday') {
@@ -6269,14 +6410,20 @@
                 data.push({ id: Date.now(), date: d, name: n, type: 'crop', weight: w, rate: r, total: Math.round((w * r) / 5) * 5 });
                 saveData(data);
                 document.getElementById("weight").value = "";
-                document.getElementById("farmerName").value = "";
+                if (!lockedEntryNames.farmer) {
+                    document.getElementById("farmerName").value = "";
+                }
                 let box = document.getElementById("cropLiveTotalBox");
                 if (box) box.style.display = "none";
                 let valEl = document.getElementById("cropLiveTotalVal");
                 if (valEl) valEl.innerText = "0";
                 let btn = document.getElementById("mainBtn");
                 btn.innerText = "✅ Saved!";
-                setTimeout(() => { btn.innerHTML = "💾 शेतकरी नोंद सेव्ह करा (Save Entry)"; document.getElementById("farmerName").focus(); }, 900);
+                setTimeout(() => {
+                    btn.innerHTML = "💾 शेतकरी नोंद सेव्ह करा (Save Entry)";
+                    let focusEl = document.getElementById(lockedEntryNames.farmer ? "weight" : "farmerName");
+                    if (focusEl) focusEl.focus();
+                }, 900);
                 if (typeof updateDashboard === 'function') updateDashboard();
             } finally {
                 setTimeout(() => { isSavingCrop = false; }, 350);
@@ -6587,7 +6734,9 @@
 
             // Clear inputs
             document.getElementById("merWeight").value = "";
-            document.getElementById("merName").value = "";
+            if (!lockedEntryNames.trader) {
+                document.getElementById("merName").value = "";
+            }
             if (tSel !== 'नि') {
                 document.getElementById("merRate").value = "";
             } else {
@@ -6611,8 +6760,8 @@
                 setTimeout(() => {
                     btn.innerHTML = old;
                     btn.style.background = "";
-                    let nInput = document.getElementById("merName");
-                    if (nInput) nInput.focus();
+                    let focusEl = document.getElementById(lockedEntryNames.trader ? "merWeight" : "merName");
+                    if (focusEl) focusEl.focus();
                 }, 1200);
             }
         }
