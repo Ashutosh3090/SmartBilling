@@ -3384,6 +3384,16 @@
         function escHtml(s) {
             return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         }
+        function getLocalTodayStr(dObj) {
+            let d = (dObj instanceof Date && !isNaN(dObj.getTime())) ? dObj : new Date();
+            let y = d.getFullYear();
+            let m = String(d.getMonth() + 1).padStart(2, '0');
+            let day = String(d.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+        }
+        function getLocalMonthStr(dObj) {
+            return getLocalTodayStr(dObj).slice(0, 7);
+        }
         if (isFirebaseReady && !firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
         const database = isFirebaseReady ? firebase.database() : {
             ref: () => ({
@@ -3465,8 +3475,8 @@
         document.addEventListener("DOMContentLoaded", () => {
             if (sessionStorage.getItem("isLoggedIn") === "true" && hasValidFirebaseAccess()) { currentUserRole = sessionStorage.getItem("userRole") || "staff"; unlockApp(); }
             let now = new Date();
-            let today = now.toISOString().slice(0, 10);
-            let currMonth = now.toISOString().slice(0, 7);
+            let today = getLocalTodayStr(now);
+            let currMonth = getLocalMonthStr(now);
             document.getElementById("dateInput").value = today;
             document.getElementById("reportMonthPicker").value = currMonth;
             if (document.getElementById("reportMonth") && !document.getElementById("reportMonth").value) document.getElementById("reportMonth").value = currMonth;
@@ -4029,6 +4039,11 @@
 
             // 1. Override .set() to save locally (IndexedDB + memory + safe localStorage) and queue sync
             r.set = function (data) {
+                if (path === 'farmers') farmers = safeArray(data);
+                else if (path === 'merchants') merchants = safeArray(data);
+                else if (path === 'bagPersons') bagPersons = safeArray(data);
+                else if (path === 'hiddenFarmers') hiddenFarmers = safeArray(data);
+
                 if (ARRAY_DATA_PATHS.includes(path) && Array.isArray(data)) {
                     let newIdSet = new Set(data.filter(e => e && e.id).map(e => e.id));
                     lastInMemoryIds[path].forEach(oldId => {
@@ -4773,7 +4788,14 @@
             database.ref('otherFarmersData').set(otherFarmersDB);
             if (typeof renderGlobalRecentEntries === 'function' && document.getElementById('globalRecentModal') && document.getElementById('globalRecentModal').classList.contains('show')) renderGlobalRecentEntries();
         }
-        function formatDate(dStr) { if (!dStr) return ""; let d = new Date(dStr); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`; }
+        function formatDate(dStr) {
+            if (!dStr) return "";
+            let m = String(dStr).match(/^(\d{4})-(\d{2})-(\d{2})/);
+            if (m) return `${m[3]}/${m[2]}/${m[1].slice(-2)}`;
+            let d = new Date(dStr);
+            if (isNaN(d.getTime())) return String(dStr);
+            return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`;
+        }
         const marathiMonths = ["जानेवारी", "फेब्रुवारी", "मार्च", "एप्रिल", "मे", "जून", "जुलै", "ऑगस्ट", "सप्टेंबर", "ऑक्टोबर", "नोव्हेंबर", "डिसेंबर"];
 
         function getCommonRateForDate(d) { let r = {}, m = 0, c = 0; getData().forEach(e => { if (e && e.type === 'crop' && e.date === d) { r[e.rate] = (r[e.rate] || 0) + 1; if (r[e.rate] > m) { m = r[e.rate]; c = e.rate; } } }); return c; }
@@ -4782,7 +4804,7 @@
         function syncRates() { let d = val("dateInput"); if (!val("rate")) { let r = getRateForDate(d); if (r) document.getElementById("rate").value = r; } }
         function onDateChange() { let d = val("dateInput"); document.getElementById("rate").value = getRateForDate(d); updateDashboard(); }
         function onMerDateOrTypeChange() {
-            let d = val("merDate") || val("dateInput") || new Date().toISOString().slice(0, 10);
+            let d = val("merDate") || val("dateInput") || getLocalTodayStr();
             let t = val("merTypeSel") || "नि";
             let rateInput = document.getElementById("merRate");
             if (!rateInput) return;
@@ -4799,7 +4821,7 @@
 
         function openBulkEntryModal() {
             openModal('bulkEntryModal');
-            let d = val("dateInput") || new Date().toISOString().slice(0, 10);
+            let d = val("dateInput") || getLocalTodayStr();
             document.getElementById("bulkDate").value = d;
             document.getElementById("bulkRate").value = getRateForDate(d) || val("rate") || "";
             document.getElementById("bulkSearch").value = "";
@@ -5400,7 +5422,7 @@
             let picker = document.getElementById("reportMonthPicker");
             if (picker && !picker.value) {
                 let dVal = val("dateInput");
-                picker.value = (dVal && dVal.length >= 7) ? dVal.slice(0, 7) : new Date().toISOString().slice(0, 7);
+                picker.value = (dVal && dVal.length >= 7) ? dVal.slice(0, 7) : getLocalMonthStr();
             }
             generateMonthlyReport();
         }
@@ -5703,7 +5725,7 @@
         function markFarmerNoCrop(f) {
             let remDate = document.getElementById("weightReminderDate") ? document.getElementById("weightReminderDate").value : "";
             if (!remDate) remDate = document.getElementById("dateInput") ? document.getElementById("dateInput").value : "";
-            if (!remDate) remDate = new Date().toISOString().slice(0, 10);
+            if (!remDate) remDate = getLocalTodayStr();
 
             let data = getData();
             data = data.filter(e => !(e && e.date === remDate && cleanFarmerName(e.name) === cleanFarmerName(f) && e.type === 'no_crop'));
@@ -5719,7 +5741,7 @@
         function unmarkFarmerNoCrop(f) {
             let remDate = document.getElementById("weightReminderDate") ? document.getElementById("weightReminderDate").value : "";
             if (!remDate) remDate = document.getElementById("dateInput") ? document.getElementById("dateInput").value : "";
-            if (!remDate) remDate = new Date().toISOString().slice(0, 10);
+            if (!remDate) remDate = getLocalTodayStr();
 
             let data = getData().filter(e => !(e && e.date === remDate && cleanFarmerName(e.name) === cleanFarmerName(f) && e.type === 'no_crop'));
             saveData(data);
@@ -5727,7 +5749,7 @@
 
         function updateWeightReminder() {
             let selDate = document.getElementById("dateInput") ? document.getElementById("dateInput").value : "";
-            if (!selDate) selDate = new Date().toISOString().slice(0, 10);
+            if (!selDate) selDate = getLocalTodayStr();
 
             let info = getPendingFarmersForDate(selDate);
             let banner = document.getElementById("weightReminderBanner");
@@ -5767,7 +5789,7 @@
         function openWeightReminderModal() {
             openModal('weightReminderModal');
             let selDate = document.getElementById("dateInput") ? document.getElementById("dateInput").value : "";
-            if (!selDate) selDate = new Date().toISOString().slice(0, 10);
+            if (!selDate) selDate = getLocalTodayStr();
             let dateInput = document.getElementById("weightReminderDate");
             if (dateInput) dateInput.value = selDate;
             renderWeightReminderModal();
@@ -5776,7 +5798,7 @@
         function renderWeightReminderModal() {
             let dateInput = document.getElementById("weightReminderDate");
             let selDate = dateInput ? dateInput.value : "";
-            if (!selDate) selDate = new Date().toISOString().slice(0, 10);
+            if (!selDate) selDate = getLocalTodayStr();
 
             let info = getPendingFarmersForDate(selDate);
 
@@ -5894,7 +5916,7 @@
 
         // 🌟 SMART CROP PREDICTION LOGIC 🌟
         function analyzeAndPredictCrop(targetDate) {
-            if (!targetDate) targetDate = new Date().toISOString().slice(0, 10);
+            if (!targetDate) targetDate = getLocalTodayStr();
 
             let allActiveFarmers = getMergedFarmers(false);
             let allData = getData();
@@ -6156,7 +6178,7 @@
         function openCropPredictionModal() {
             openModal('cropPredictionModal');
             let selDate = document.getElementById("dateInput") ? document.getElementById("dateInput").value : "";
-            if (!selDate) selDate = new Date().toISOString().slice(0, 10);
+            if (!selDate) selDate = getLocalTodayStr();
             let dateInput = document.getElementById("predictDate");
             if (dateInput) dateInput.value = selDate;
             renderCropPredictionModal();
@@ -6165,7 +6187,7 @@
         function renderCropPredictionModal() {
             let dateInput = document.getElementById("predictDate");
             let selDate = dateInput ? dateInput.value : "";
-            if (!selDate) selDate = new Date().toISOString().slice(0, 10);
+            if (!selDate) selDate = getLocalTodayStr();
 
             let info = analyzeAndPredictCrop(selDate);
 
@@ -6290,7 +6312,7 @@
                         statusBadge = `<span style="background:#f1f5f9; color:#64748b; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">🚫 माल नाही</span>`;
                         actOrPredText = `<span style="color:#94a3b8; font-size:13px;">-</span>`;
                     } else {
-                        statusBadge = `<button class="btn-action-small bg-gradient-orange" style="padding:4px 8px; font-size:11px; font-weight:700; border-radius:6px;" onclick="closeModal('cropPredictionModal'); selectFarmerForEntry('${item.name}')">➕ भरा</button>`;
+                        statusBadge = `<button class="btn-action-small bg-gradient-orange" style="padding:4px 8px; font-size:11px; font-weight:700; border-radius:6px;" onclick="closeModal('cropPredictionModal'); selectFarmerForEntry('${escAttrArg(item.name)}')">➕ भरा</button>`;
 
                         if (info.countEntered === 0) {
                             actOrPredText = `<span style="color:#94a3b8; font-size:13px;">—</span>`;
@@ -6601,7 +6623,7 @@
             if (which === 'yesterday') {
                 d.setDate(d.getDate() - 1);
             }
-            let dateStr = d.toISOString().slice(0, 10);
+            let dateStr = getLocalTodayStr(d);
             let dateEl = document.getElementById("dateInput");
             if (dateEl) {
                 dateEl.value = dateStr;
@@ -6650,7 +6672,7 @@
         function initMerchantHub() {
             let dateEl = document.getElementById("merDate");
             if (dateEl) {
-                let defaultD = val("dateInput") || new Date().toISOString().slice(0, 10);
+                let defaultD = val("dateInput") || getLocalTodayStr();
                 if (!dateEl.value) dateEl.value = defaultD;
             }
             loadMerchantList();
@@ -6684,7 +6706,7 @@
         }
 
         function renderMerHubLiveStats() {
-            let d = val("merDate") || val("dateInput") || new Date().toISOString().slice(0, 10);
+            let d = val("merDate") || val("dateInput") || getLocalTodayStr();
             let db = getMerchantDB();
             let totalWt = 0;
             let totalSale = 0;
@@ -6790,7 +6812,7 @@
         }
 
         function renderMerHubTodayEntries() {
-            let d = val("merDate") || val("dateInput") || new Date().toISOString().slice(0, 10);
+            let d = val("merDate") || val("dateInput") || getLocalTodayStr();
             let tbody = document.getElementById("merHubTodayEntriesBody");
             if (!tbody) return;
             let data = getMerchantDB().filter(e => e && e.date === d && (!e.type || e.type === 'bill'));
@@ -6798,10 +6820,10 @@
             let html = "";
             data.forEach(e => {
                 let badge = getMerTypeBadge(e.merType || "नि");
-                let esc = (e.name || "").replace(/'/g, "\\'");
+                let esc = escAttrArg(e.name || "");
                 html += `<tr>
                     <td style="font-weight:700; color:#1e293b; font-size:13px; cursor:pointer;" onclick="openMerDetail('${esc}')">
-                        🏢 ${e.name}
+                        🏢 ${escHtml(e.name)}
                     </td>
                     <td style="font-size:12px; font-weight:600; white-space:nowrap;">
                         ${badge}${e.weight} kg × ₹${e.rate}
@@ -6847,13 +6869,13 @@
                 let badgeClass = bal > 0 ? "badge-red" : "badge-green";
                 let badgeText = bal > 0 ? `बाकी: ₹ ${bal.toLocaleString('en-IN')} ⚠️` : (bal < 0 ? `जमा: ₹ ${Math.abs(bal).toLocaleString('en-IN')}` : `₹ 0 (क्लियर)`);
                 let badgeStyle = bal > 0 ? "" : (bal < 0 ? "color:#059669; background:#ecfdf5;" : "color:#64748b; background:#f1f5f9;");
-                let esc = m.replace(/'/g, "\\'");
+                let esc = escAttrArg(m);
 
                 html += `<tr class='premium-row'>
                     <td>
                         <div style="display:flex; align-items:center; gap:8px;">
                             <div class="user-avatar" style="background:#fff7ed; color:#ea580c; width:34px; height:34px; font-size:15px; font-weight:800;">🏢</div>
-                            <span onclick="openMerDetail('${esc}')" style="cursor:pointer; font-weight:700; color:#1e293b; font-size:14px;">${m}</span>
+                            <span onclick="openMerDetail('${esc}')" style="cursor:pointer; font-weight:700; color:#1e293b; font-size:14px;">${escHtml(m)}</span>
                         </div>
                     </td>
                     <td style="text-align:right;">
@@ -6980,7 +7002,7 @@
             }
         }
 
-        function initMerJama() { document.getElementById("merJamaDateOut").value = val("dateInput") || new Date().toISOString().slice(0, 10); }
+        function initMerJama() { document.getElementById("merJamaDateOut").value = val("dateInput") || getLocalTodayStr(); }
 
         let isSavingMerJama = false;
         function saveMerJamaOutside() {
@@ -7052,10 +7074,21 @@
 
         function saveMerEntryEdit() {
             let id = parseInt(val("editMerId")); let data = getMerchantDB(); let idx = data.findIndex(x => x && x.id === id); if (idx === -1) return;
-            let e = data[idx]; e.date = val("editMerDate");
+            let e = data[idx]; let newDate = val("editMerDate");
+            if (!newDate) { alert("⚠️ कृपया तारीख निवडा!"); return; }
             if (!e.type || e.type === 'bill') {
-                e.merType = val("editMerTypeSel"); e.weight = parseFloat(val("editMerWeight")); e.rate = parseFloat(val("editMerRate")); e.total = Math.round((parseFloat(val("editMerTotal")) || (e.weight * e.rate)) / 5) * 5;
-            } else { e.amount = parseFloat(val("editMerJamaAmount")); }
+                let nw = parseFloat(val("editMerWeight"));
+                let nr = parseFloat(val("editMerRate"));
+                if (isNaN(nw) || nw <= 0 || isNaN(nr) || nr <= 0) { alert("⚠️ कृपया अचूक वजन आणि भाव भरा!"); return; }
+                let nt = parseFloat(val("editMerTotal"));
+                e.date = newDate;
+                e.merType = val("editMerTypeSel"); e.weight = nw; e.rate = nr; e.total = Math.round(((!isNaN(nt) && nt > 0) ? nt : (nw * nr)) / 5) * 5;
+            } else {
+                let na = parseFloat(val("editMerJamaAmount"));
+                if (isNaN(na) || na <= 0) { alert("⚠️ कृपया अचूक जमा रक्कम भरा!"); return; }
+                e.date = newDate;
+                e.amount = na;
+            }
             saveMerchantDB(data); closeModal('editMerEntryModal');
             if (document.getElementById("merPreviewModal").classList.contains("show")) renderMerPreview();
             if (document.getElementById("merDetailModal").classList.contains("show")) renderMerHistory(val("activeMerchantName"));
@@ -7108,8 +7141,8 @@
 
         function ensureBillDefaultDates() {
             let now = new Date();
-            let currMonth = now.toISOString().slice(0, 7);
-            let today = now.toISOString().slice(0, 10);
+            let currMonth = getLocalMonthStr(now);
+            let today = getLocalTodayStr(now);
             let rm = document.getElementById("reportMonth");
             if (rm && !rm.value) rm.value = currMonth;
             let sd = document.getElementById("billMainStartDate");
@@ -7405,11 +7438,20 @@
             if (currentUserRole !== 'admin') { alert("❌ हे फक्त मालक करू शकतात."); return; }
             let data = getData(); let idx = data.findIndex(e => e && e.id === id); if (idx === -1) return; let e = data[idx];
             if (e.type === 'crop') {
-                let w = prompt("Weight:", e.weight); let r = prompt("Rate:", e.rate);
-                if (w && r) { e.weight = parseFloat(w); e.rate = parseFloat(r); e.total = Math.round((e.weight * e.rate) / 5) * 5; saveData(data); }
+                let w = prompt("Weight:", e.weight);
+                if (w === null) return;
+                let r = prompt("Rate:", e.rate);
+                if (r === null) return;
+                let nw = parseFloat(w);
+                let nr = parseFloat(r);
+                if (isNaN(nw) || nw <= 0 || isNaN(nr) || nr <= 0) { alert("⚠️ कृपया अचूक वजन आणि भाव नंबरमध्ये भरा!"); return; }
+                e.weight = nw; e.rate = nr; e.total = Math.round((nw * nr) / 5) * 5; saveData(data);
             } else {
                 let a = prompt("Amount:", Math.abs(e.amount));
-                if (a) { e.amount = parseFloat(a) * (e.amount < 0 ? -1 : 1); saveData(data); }
+                if (a === null) return;
+                let na = parseFloat(a);
+                if (isNaN(na) || na <= 0) { alert("⚠️ कृपया अचूक रक्कम नंबरमध्ये भरा!"); return; }
+                e.amount = na * (e.amount < 0 ? -1 : 1); saveData(data);
             }
             if (document.getElementById("previewModal").classList.contains("show")) renderPreview();
             if (document.getElementById("listModal").classList.contains("show")) generateFarmerStatus();
@@ -7431,7 +7473,7 @@
         }
 
         function renderMerPreview() {
-            let date = val("merDate") || val("dateInput") || new Date().toISOString().slice(0, 10);
+            let date = val("merDate") || val("dateInput") || getLocalTodayStr();
             let data = getMerchantDB().filter(e => e && e.date === date && (!e.type || e.type === 'bill'));
             let tbody = document.getElementById("merPreviewBody"); let html = "";
             data.forEach(e => {
@@ -7479,7 +7521,7 @@
 
         function payFarmerBill(farmerName, defaultAmount) {
             let selMonth = document.getElementById("farmerListMonth") ? document.getElementById("farmerListMonth").value : "";
-            let today = new Date().toISOString().slice(0, 10);
+            let today = getLocalTodayStr();
             let payDate = selMonth ? (selMonth === today.slice(0, 7) ? today : `${selMonth}-28`) : today;
             let roundDefault = Math.round((Number(defaultAmount) || 0) / 5) * 5;
 
@@ -7646,14 +7688,14 @@
 
                     if (search && !m.toLowerCase().includes(search) && !marathiToEnglish(m).toLowerCase().includes(search)) return;
 
-                    let esc = m.replace(/'/g, "\\'");
+                    let esc = escAttrArg(m);
                     let btns = isMerListMode ? `<div style='float:right'><button class='manage-btn' style='color:#ef4444;' onclick="delMerName('${esc}')">🗑</button></div>` : "";
                     let badgeClass = "badge-green";
                     let alertIcon = "";
                     let styleStr = "color:var(--merchant-color); background:#fffbeb;";
                     if (total > 0) { badgeClass = "badge-red"; alertIcon = " ⚠️"; styleStr = ""; }
 
-                    html += `<tr class='premium-row'><td><div style="display:flex; align-items:center;"><div class="user-avatar" style="color:var(--merchant-color); background:#fffbeb;">🏢</div><span onclick="openMerDetail('${esc}')" style='cursor:pointer;font-weight:600;'>${m}</span></div>${btns}</td><td style="text-align:right;"><span class="${badgeClass}" style="${styleStr}">₹ ${total.toLocaleString('en-IN')}${alertIcon}</span></td></tr>`;
+                    html += `<tr class='premium-row'><td><div style="display:flex; align-items:center;"><div class="user-avatar" style="color:var(--merchant-color); background:#fffbeb;">🏢</div><span onclick="openMerDetail('${esc}')" style='cursor:pointer;font-weight:600;'>${escHtml(m)}</span></div>${btns}</td><td style="text-align:right;"><span class="${badgeClass}" style="${styleStr}">₹ ${total.toLocaleString('en-IN')}${alertIcon}</span></td></tr>`;
                 });
                 tbody.innerHTML = html || "<tr><td colspan='2' style='text-align:center; padding:20px; color:#8e8e93; font-weight:600;'>व्यापारी सापडला नाही. कृपया '+ Add New' वर क्लिक करून नवीन नाव टाका.</td></tr>";
                 let disp = document.getElementById("merchantGrandTotalDisplay");
@@ -7661,7 +7703,27 @@
             } catch (err) { console.error("Merchant List Error:", err); }
         }
 
-        function addNewFarmerPrompt() { let n = prompt("New Farmer Name:"); if (n && n.trim() !== "") { let fArr = safeArray(farmers); if (!fArr.includes(n.trim())) { fArr.push(n.trim()); database.ref('farmers').set(fArr); } generateFarmerStatus(); loadFarmerList(); } }
+        function addNewFarmerPrompt() {
+            let n = prompt("New Farmer Name:");
+            if (!n || n.trim() === "") return;
+            let cleanN = n.trim();
+            let fArr = safeArray(farmers);
+            let wasNew = !fArr.includes(cleanN);
+            if (wasNew) {
+                fArr.push(cleanN);
+                farmers = fArr;
+                database.ref('farmers').set(fArr);
+            }
+            if (isFarmerHidden(cleanN)) {
+                unhideFarmerName(cleanN);
+            }
+            generateFarmerStatus();
+            loadFarmerList();
+            if (typeof updateWeightReminder === 'function') updateWeightReminder();
+            if (document.getElementById("bulkEntryModal") && document.getElementById("bulkEntryModal").classList.contains("show")) renderBulkEntryList();
+            if (wasNew) alert(`✅ "${cleanN}" नवीन शेतकरी यशस्वीरीत्या जोडला गेला!`);
+            else alert(`ℹ️ "${cleanN}" हा शेतकरी आधीपासून यादीत आहे.`);
+        }
         function editFarmerName(old) {
             let n = prompt("Edit Name:", old);
             if (n && n !== old) {
@@ -7880,7 +7942,24 @@
 
         let isBagListMode = false; function renderBagList() { let data = getBagDB(); let container = document.getElementById("bagListContainer"); let htmlMain = ""; let grouped = {}; data.forEach(e => { if (!e) return; if (!grouped[e.date]) grouped[e.date] = []; grouped[e.date].push(e); }); let dates = Object.keys(grouped).sort((a, b) => new Date(b) - new Date(a)); dates.forEach(d => { htmlMain += `<div style="padding:15px 15px; font-weight:700; background:#e2e8f0; border-radius:12px 12px 0 0; margin-top:15px; font-size:14px;">📅 ${formatDate(d)}</div>`; let dailyQty = 0; let dailyAmt = 0; grouped[d].forEach(e => { let btns = isBagListMode ? `<button class="manage-btn" onclick="editBagEntry(${e.id})">✏️</button><button class="manage-btn" style="color:#ef4444;" onclick="delBagEntry(${e.id})">🗑</button>` : ""; if (e.type === 'payment') { dailyAmt -= (e.amount || 0); htmlMain += `<div style="border-bottom:1px solid #e2e8f0; padding:15px; display:flex; justify-content:space-between; align-items:center; background:#ecfdf5;"><div><b style="font-size:14px;">${e.name}</b><br><span style="color:#10b981; font-size:12px; font-weight:600;">जमा रक्कम</span></div><div style="text-align:right; font-weight:700; color:#10b981; font-size:15px;">- ₹${e.amount || 0}<br>${btns}</div></div>`; } else { dailyQty += e.qty; dailyAmt += (e.total || 0); let t = e.type === 'Poti' ? 'पोती' : 'बॅग'; htmlMain += `<div style="border-bottom:1px solid #e2e8f0; padding:15px; display:flex; justify-content:space-between; align-items:center; background:#fff;"><div><b style="font-size:14px;">${e.name}</b><br><span style="color:var(--text-muted); font-size:12px; font-weight:500;">${e.qty} ${t} x ₹${e.rate || 0}</span></div><div style="text-align:right; font-weight:700; color:var(--text-main); font-size:15px;">₹${e.total || 0}<br>${btns}</div></div>`; } }); htmlMain += `<div style="padding:15px; background:#e0f2fe; text-align:right; font-weight:700; color:#007aff; font-size:14px; border-radius:0 0 12px 12px;">एकूण: ${dailyQty} नग | ₹ ${dailyAmt}/-</div>`; }); if (dates.length === 0) htmlMain = "<p style='text-align:center; padding:30px; color:#8e8e93; font-weight:600;'>No History Found.</p>"; container.innerHTML = htmlMain; }
         function toggleBagListMode() { if (currentUserRole !== 'admin') { alert("❌ फक्त मालक सेटिंग्ज बदलू शकतात."); return; } isBagListMode = !isBagListMode; document.getElementById("bagManageBtn").innerText = isBagListMode ? "❌ Done" : "⚙️ Manage"; renderBagList(); }
-        function editBagEntry(id) { if (currentUserRole !== 'admin') { alert("❌ हे फक्त मालक करू शकतात."); return; } let data = getBagDB(); let idx = data.findIndex(e => e && e.id === id); if (idx === -1) return; let e = data[idx]; if (e.type === 'payment') { let a = prompt("जमा रक्कम:", Math.abs(e.amount)); if (a) { data[idx].amount = parseFloat(a); saveBagDB(data); } } else { let q = prompt("Qty:", e.qty); if (!q) return; data[idx].qty = parseInt(q); data[idx].total = Math.round((data[idx].qty * (data[idx].rate || 0)) / 5) * 5; saveBagDB(data); } if (document.getElementById("bagPersonDetailModal").classList.contains("show")) renderBagPersonDetail(val("activeBagPersonName")); if (document.getElementById("bagListModal").classList.contains("show")) renderBagList(); if (document.getElementById("bagPersonListModal").classList.contains("show")) renderBagPersonList(); if (document.getElementById("bagPreviewModal").classList.contains("show")) renderBagPreview(); }
+        function editBagEntry(id) {
+            if (currentUserRole !== 'admin') { alert("❌ हे फक्त मालक करू शकतात."); return; }
+            let data = getBagDB(); let idx = data.findIndex(e => e && e.id === id); if (idx === -1) return; let e = data[idx];
+            if (e.type === 'payment') {
+                let a = prompt("जमा रक्कम:", Math.abs(e.amount));
+                if (a === null) return;
+                let na = parseFloat(a);
+                if (isNaN(na) || na <= 0) { alert("⚠️ कृपया अचूक रक्कम नंबरमध्ये भरा!"); return; }
+                data[idx].amount = na; saveBagDB(data);
+            } else {
+                let q = prompt("Qty:", e.qty);
+                if (q === null) return;
+                let nq = parseInt(q);
+                if (isNaN(nq) || nq <= 0) { alert("⚠️ कृपया अचूक संख्या भरा!"); return; }
+                data[idx].qty = nq; data[idx].total = Math.round((nq * (data[idx].rate || 0)) / 5) * 5; saveBagDB(data);
+            }
+            if (document.getElementById("bagPersonDetailModal").classList.contains("show")) renderBagPersonDetail(val("activeBagPersonName")); if (document.getElementById("bagListModal").classList.contains("show")) renderBagList(); if (document.getElementById("bagPersonListModal").classList.contains("show")) renderBagPersonList(); if (document.getElementById("bagPreviewModal").classList.contains("show")) renderBagPreview();
+        }
         function delBagEntry(id) { if (currentUserRole !== 'admin') { alert("❌ प्रवेश नाकारला!"); return; } if (prompt("Enter PIN:") === ADMIN_PIN) { saveBagDB(getBagDB().filter(e => e && e.id !== id)); if (document.getElementById("bagPersonDetailModal").classList.contains("show")) renderBagPersonDetail(val("activeBagPersonName")); if (document.getElementById("bagListModal").classList.contains("show")) renderBagList(); if (document.getElementById("bagPersonListModal").classList.contains("show")) renderBagPersonList(); if (document.getElementById("bagPreviewModal").classList.contains("show")) renderBagPreview(); } }
 
         function generateBagBill() { let n = val("bagBillName").trim(); let s = val("bagStartDate"); let e = val("bagEndDate"); if (!n || !s || !e) return; closeModal("bagBillModal"); openModal("finalBagBillModal"); document.getElementById("bagBillHeaderName").innerText = n; document.getElementById("bagBillDateDisplay").innerText = `📅 ${formatDate(s)} ते ${formatDate(e)}`; let d = [...getBagDB()].sort((a, b) => new Date(a.date) - new Date(b.date)); let bQ = 0, bA = 0, fD = []; d.forEach(x => { if (x && x.name === n) { if (x.date < s) { if (x.type === 'payment') bA -= (Number(x.amount) || 0); else { bQ += (Number(x.qty) || 0); bA += (Number(x.total) || 0); } } else if (x.date >= s && x.date <= e) fD.push(x); } }); let w = document.getElementById("bagBillTableWrapper"); let h = `<table style="width:100%;max-width:100%;margin:0 auto;border-collapse:collapse;color:#000;"><thead><tr><th style="padding:6px 4px;border-bottom:2px solid #000;text-align:left;width:25%;font-size:14px;">तारीख</th><th style="padding:6px 4px;border-bottom:2px solid #000;text-align:center;width:50%;font-size:14px;">तपशील</th><th style="padding:6px 4px;border-bottom:2px solid #000;text-align:right;width:25%;font-size:14px;">रक्कम (₹)</th></tr></thead><tbody style="font-size:14px;">`; let rQ = bQ, rA = bA, lD = ""; if (bA !== 0 || fD.length > 0) { if (bA !== 0) h += `<tr style="background:#fffbeb;"><td colspan="2" style="padding:4px 8px;text-align:right;font-weight:600;color:#d97706;font-size:13px;">मागील बाकी :</td><td style="padding:4px 0;text-align:right;font-weight:700;color:#d97706;font-size:15px;">${bA}</td></tr>`; fD.forEach(x => { if (x.type !== 'payment') { let dD = (x.date !== lD) ? formatDate(x.date) : ""; lD = x.date; rQ += x.qty; rA += x.total; h += `<tr><td style="padding:3px 0;border-bottom:1px dashed #cbd5e1;color:#000;font-weight:700;font-size:12px;">${dD}</td><td style="padding:3px 0;border-bottom:1px dashed #cbd5e1;text-align:center;font-weight:600;font-size:13px;">${x.qty} ${x.type === 'Poti' ? 'पोती' : 'बॅग'} x ${x.rate}</td><td style="padding:3px 0;border-bottom:1px dashed #cbd5e1;text-align:right;font-weight:700;font-size:15px;color:#000;">${x.total}</td></tr>`; } else { h += `<tr style="background:#f8fafc;"><td colspan="2" style="padding:4px 8px;text-align:right;font-weight:600;font-size:13px;">एकूण :</td><td style="padding:4px 0;text-align:right;font-weight:700;font-size:15px;color:#000;">${rA}</td></tr>`; rA -= x.amount; let payDate = formatDate(x.date); h += `<tr style="background:#ecfdf5;"><td style="padding:3px 8px;color:#000;font-weight:700;font-size:12px;">${payDate}</td><td style="padding:3px 8px;text-align:center;font-weight:600;color:#059669;font-size:13px;">जमा :</td><td style="padding:3px 0;text-align:right;font-weight:700;font-size:15px;color:#059669;">- ${x.amount}</td></tr><tr><td colspan="3" style="padding:3px 0;text-align:right;border-bottom:2px solid #cbd5e1;"><span style="font-weight:700;font-size:12px;color:#1d4ed8;">बाकी: ${rA} /-</span></td></tr>`; lD = ""; } }); if (fD.length === 0 || fD[fD.length - 1].type !== 'payment' || rA !== 0) h += `<tr style="background:#fce7f3;border:2px solid #af52de;"><td colspan="2" style="padding:8px 4px;text-align:right;font-weight:700;font-size:14px;color:#af52de;">सध्याची बाकी :</td><td style="padding:8px 0;text-align:right;"><span style="color:#af52de;font-weight:800;font-size:18px;">₹ ${rA} /-</span></td></tr>`; } else { h += `<tr><td colspan="3" style="text-align:center;padding:30px;color:#8e8e93;font-weight:500;">No Data</td></tr>`; } h += `</tbody></table>`; w.innerHTML = h; }
@@ -8367,7 +8446,7 @@
             openModal('otherFModal');
             let dateInput = document.getElementById('otherFDate');
             if (dateInput && !dateInput.value) {
-                dateInput.value = new Date().toISOString().slice(0, 10);
+                dateInput.value = getLocalTodayStr();
             }
             switchOtherFTab(currentOtherFTab || 'entry');
             updateOtherFLiveCalc();
@@ -8389,7 +8468,7 @@
             }
             let dateInput = document.getElementById('otherFDate');
             if (dateInput) {
-                dateInput.value = d.toISOString().slice(0, 10);
+                dateInput.value = getLocalTodayStr(d);
                 onOtherFDateChange();
             }
         }
@@ -8478,7 +8557,7 @@
         }
 
         function updateOtherFKpis() {
-            let date = document.getElementById('otherFDate') ? document.getElementById('otherFDate').value : new Date().toISOString().slice(0, 10);
+            let date = document.getElementById('otherFDate') ? document.getElementById('otherFDate').value : getLocalTodayStr();
             let data = getOtherFDB().filter(e => e.date === date);
 
             let totalPendingNet = 0;
@@ -8604,7 +8683,7 @@
         }
 
         function renderOtherFRecentEntries() {
-            let date = document.getElementById("otherFDate") ? document.getElementById("otherFDate").value : new Date().toISOString().slice(0, 10);
+            let date = document.getElementById("otherFDate") ? document.getElementById("otherFDate").value : getLocalTodayStr();
             let data = getOtherFDB().filter(e => e.date === date).sort((a, b) => b.id - a.id);
 
             let countEl = document.getElementById("otherFRecentCountText");
@@ -8652,7 +8731,7 @@
         let otherFTodayScope = 'today';
         function setOtherFTodayScope(scope) {
             otherFTodayScope = scope;
-            let todayStr = new Date().toISOString().slice(0, 10);
+            let todayStr = getLocalTodayStr();
             let dateInput = document.getElementById("otherFTodayDateFilter");
 
             let btnToday = document.getElementById("otherFTodayScope_today");
@@ -8677,7 +8756,7 @@
             } else if (scope === 'yesterday') {
                 let y = new Date();
                 y.setDate(y.getDate() - 1);
-                let yStr = y.toISOString().slice(0, 10);
+                let yStr = getLocalTodayStr(y);
                 if (dateInput) dateInput.value = yStr;
                 if (btnYest) {
                     btnYest.className = "btn-action-small bg-gradient-pink";
@@ -8698,7 +8777,7 @@
         }
 
         function renderOtherFTodayTable() {
-            let todayStr = new Date().toISOString().slice(0, 10);
+            let todayStr = getLocalTodayStr();
             let dateFilterInput = document.getElementById("otherFTodayDateFilter");
             if (dateFilterInput && !dateFilterInput.value) {
                 dateFilterInput.value = document.getElementById("otherFDate") ? document.getElementById("otherFDate").value : todayStr;
@@ -9156,7 +9235,7 @@
 
         function renderOtherFCommReport() {
             let data = getOtherFDB();
-            let today = new Date().toISOString().slice(0, 10);
+            let today = getLocalTodayStr();
             let currentMonth = today.substring(0, 7);
 
             let commToday = 0;
@@ -9262,7 +9341,7 @@
             });
 
             let paidAmt = totalNet - totalDue;
-            let todayStr = formatDate(new Date().toISOString().slice(0, 10));
+            let todayStr = formatDate(getLocalTodayStr());
 
             let msg = `🌸 *इतर फुले - शेतकरी खाते विवरण* 🌸\n` +
                 `━━━━━━━━━━━━━━━━\n` +
@@ -9280,7 +9359,7 @@
         }
 
         function updateOtherFBadge() {
-            let today = new Date().toISOString().slice(0, 10);
+            let today = getLocalTodayStr();
             let count = getOtherFDB().filter(e => e.date === today).length;
 
             let badge = document.getElementById("otherFTodayBadge");
