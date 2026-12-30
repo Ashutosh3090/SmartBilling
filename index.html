@@ -1549,13 +1549,13 @@
                     <button class="action-btn bg-gradient-merchant"
                         onclick="openModal('merchantHubModal'); initMerchantHub();"><i>🏢</i>
                         Traders</button>
-                    <button class="action-btn bg-gradient-blue"
-                        onclick="openModal('monthlyReportModal'); initMonthlyReport();"><i>📊</i> मासिक रिपोर्ट</button>
+                    <button class="action-btn" style="background:linear-gradient(135deg,#0284c7,#2563eb);"
+                        onclick="openGlobalRecentModal()"><i>📋</i> Recent नोंदी</button>
 
                     <button class="action-btn" style="background:linear-gradient(135deg,#14b8a6,#0d9488);"
                         onclick="openModal('profitModal'); initProfit();"><i>💸</i> Profit</button>
                     <button class="action-btn" style="background:linear-gradient(135deg,#6366f1,#4338ca);"
-                        onclick="openModal('todaySummaryModal'); updateDashboard();"><i>📈</i> आजचा अहवाल</button>
+                        onclick="openModal('todaySummaryModal'); updateDashboard(); initMonthlyReport();"><i>📈</i> आजचा व मासिक</button>
                     <button class="action-btn bg-gradient-red" onclick="openModal('advModal');"><i>💰</i>
                         Advance</button>
                     <button class="action-btn" style="background:linear-gradient(135deg, #db2777, #be185d);"
@@ -1902,25 +1902,6 @@
                 </div>
                 <div class="table-container" style="max-height: 50vh; overflow-y: auto;">
                     <div id="profitMonthList"></div>
-                </div>
-            </div>
-        </div>
-
-        <div id="monthlyReportModal" class="modal no-print">
-            <div class="modal-content">
-                <div class="close-icon" onclick="closeModal('monthlyReportModal')">✕</div>
-                <h3 style="color: var(--primary);">📊 मासिक रिपोर्ट</h3>
-                <div class="section-box" style="background:#eff6ff;">
-                    <div class="input-group" style="margin-bottom: 15px;"><label>महिना निवडा:</label><input type="month"
-                            id="reportMonthPicker" onchange="generateMonthlyReport()"></div>
-                    <div class="dashboard-grid" style="margin-bottom: 0;">
-                        <div class="dash-card" style="border: 1px solid #3b82f6;"><span class="dash-title"
-                                style="color:#3b82f6;">शेतकरी खरेदी (रक्कम)</span><span class="dash-value text-blue"
-                                id="modalMonthFarmerTotal">₹ 0</span></div>
-                        <div class="dash-card" style="border: 1px solid #f59e0b;"><span class="dash-title"
-                                style="color:#f59e0b;">व्यापारी विक्री (रक्कम)</span><span
-                                class="dash-value text-orange" id="modalMonthMerchantTotal">₹ 0</span></div>
-                    </div>
                 </div>
             </div>
         </div>
@@ -3263,13 +3244,12 @@
     </div>
 
     <div id="todaySummaryModal" class="modal no-print">
-        <div class="modal-content">
+        <div class="modal-content" style="max-width: 520px; max-height: 88vh; overflow-y: auto;">
             <div class="close-icon" onclick="closeModal('todaySummaryModal')">✕</div>
-            <h3 style="color: var(--primary);">📈 आजचा अहवाल</h3>
-            <p style="text-align:center; font-size:12px; color:#64748b; margin-bottom:15px;">आजचे तुमचे सर्व मुख्य
-                व्यवहार खालीलप्रमाणे आहेत.</p>
+            <h3 style="color: var(--primary); margin-bottom: 4px;">📈 आजचा व मासिक अहवाल</h3>
+            <p style="text-align:center; font-size:12px; color:#64748b; margin-bottom:12px;">निवडलेल्या तारखेचा आणि महिन्याचा संपूर्ण हिशोब एकत्र पहा.</p>
 
-            <div class="dashboard-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:0;">
+            <div class="dashboard-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px;">
                 <div class="dash-card" style="border: 1px solid #3b82f6;"><span class="dash-title"
                         style="color:#3b82f6;">आजची खरेदी</span><span class="dash-value text-blue" id="sumPurchase">₹
                         0</span></div>
@@ -3286,6 +3266,47 @@
                 <div class="dash-card" style="border: 1px solid #ef4444; background:#fef2f2;"><span class="dash-title"
                         style="color:#ef4444;">एकूण येणे बाकी ⚠️</span><span class="dash-value text-red"
                         id="sumPending">₹ 0</span></div>
+            </div>
+
+            <div class="section-box" style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:14px; padding:12px; margin-bottom:0;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <span style="font-size:14px; font-weight:800; color:#1d4ed8;">📊 मासिक रिपोर्ट</span>
+                    <input type="month" id="reportMonthPicker" onchange="generateMonthlyReport()" style="width:auto; min-width:140px; padding:6px 10px; font-size:13px; font-weight:700; border-radius:8px; border:1px solid #93c5fd; background:#fff; margin:0;">
+                </div>
+                <div class="dashboard-grid" style="margin-bottom: 0; gap:10px;">
+                    <div class="dash-card" style="border: 1px solid #3b82f6; margin:0;"><span class="dash-title"
+                            style="color:#3b82f6;">शेतकरी खरेदी (रक्कम)</span><span class="dash-value text-blue"
+                            id="modalMonthFarmerTotal">₹ 0</span></div>
+                    <div class="dash-card" style="border: 1px solid #f59e0b; margin:0;"><span class="dash-title"
+                            style="color:#f59e0b;">व्यापारी विक्री (रक्कम)</span><span
+                            class="dash-value text-orange" id="modalMonthMerchantTotal">₹ 0</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="globalRecentModal" class="modal no-print">
+        <div class="modal-content" style="max-width: 560px; padding: 16px 14px;">
+            <div class="close-icon" onclick="closeModal('globalRecentModal')">✕</div>
+            <h3 style="color: #0284c7; margin-bottom: 4px;">📋 अलीकडील सर्व नोंदी (Recent)</h3>
+            <p style="text-align:center; font-size:12px; color:#64748b; margin-bottom:10px;">अ‍ॅपमध्ये आत्ता किंवा शेवटची केलेली कोणतीही नोंद (कोणत्याही तारखेची असो) येथे सर्वात वर दिसेल.</p>
+
+            <div style="display:flex; gap:5px; flex-wrap:wrap; justify-content:center; margin-bottom:10px;" id="globalRecentFilterBar">
+                <button type="button" class="small-btn global-recent-tab active" data-filter="all" style="background:#0284c7; color:#fff; padding:5px 10px; font-size:11.5px; border-radius:16px;" onclick="setGlobalRecentFilter('all')">सर्व</button>
+                <button type="button" class="small-btn global-recent-tab" data-filter="crop" style="background:#f1f5f9; color:#334155; padding:5px 10px; font-size:11.5px; border-radius:16px;" onclick="setGlobalRecentFilter('crop')">🌿 शेतकरी</button>
+                <button type="button" class="small-btn global-recent-tab" data-filter="trader" style="background:#f1f5f9; color:#334155; padding:5px 10px; font-size:11.5px; border-radius:16px;" onclick="setGlobalRecentFilter('trader')">🏢 व्यापारी</button>
+                <button type="button" class="small-btn global-recent-tab" data-filter="otherF" style="background:#f1f5f9; color:#334155; padding:5px 10px; font-size:11.5px; border-radius:16px;" onclick="setGlobalRecentFilter('otherF')">🌸 इतर फुले</button>
+                <button type="button" class="small-btn global-recent-tab" data-filter="other" style="background:#f1f5f9; color:#334155; padding:5px 10px; font-size:11.5px; border-radius:16px;" onclick="setGlobalRecentFilter('other')">💰 उचल/बॅग/भाडे</button>
+            </div>
+
+            <div style="margin-bottom:10px;">
+                <input type="text" id="globalRecentSearch" class="input-field" placeholder="🔍 नाव किंवा तारीख शोधा..."
+                    style="margin:0; padding:8px 12px; font-size:13px; border-radius:10px;"
+                    oninput="renderGlobalRecentEntries()">
+            </div>
+
+            <div id="globalRecentListBody" style="max-height: 55vh; overflow-y: auto; display:flex; flex-direction:column; gap:7px;">
+                <div style="text-align:center; padding:25px; color:#94a3b8; font-weight:600;">नोंदी लोड होत आहेत...</div>
             </div>
         </div>
     </div>
@@ -4750,6 +4771,7 @@
         function saveOtherFDB(d) {
             otherFarmersDB = Array.isArray(d) ? d.filter(e => e && typeof e === 'object' && e.id) : sanitizeData(d);
             database.ref('otherFarmersData').set(otherFarmersDB);
+            if (typeof renderGlobalRecentEntries === 'function' && document.getElementById('globalRecentModal') && document.getElementById('globalRecentModal').classList.contains('show')) renderGlobalRecentEntries();
         }
         function formatDate(dStr) { if (!dStr) return ""; let d = new Date(dStr); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`; }
         const marathiMonths = ["जानेवारी", "फेब्रुवारी", "मार्च", "एप्रिल", "मे", "जून", "जुलै", "ऑगस्ट", "सप्टेंबर", "ऑक्टोबर", "नोव्हेंबर", "डिसेंबर"];
@@ -5374,12 +5396,202 @@
             document.getElementById("profitMonthList").innerHTML = html;
         }
 
-        function initMonthlyReport() { if (!document.getElementById("reportMonthPicker").value) document.getElementById("reportMonthPicker").value = new Date().toISOString().slice(0, 7); generateMonthlyReport(); }
+        function initMonthlyReport() {
+            let picker = document.getElementById("reportMonthPicker");
+            if (picker && !picker.value) {
+                let dVal = val("dateInput");
+                picker.value = (dVal && dVal.length >= 7) ? dVal.slice(0, 7) : new Date().toISOString().slice(0, 7);
+            }
+            generateMonthlyReport();
+        }
         function generateMonthlyReport() {
-            let selMonth = document.getElementById("reportMonthPicker").value; if (!selMonth) return; let fTot = 0, mTot = 0;
+            let picker = document.getElementById("reportMonthPicker");
+            let selMonth = picker ? picker.value : "";
+            if (!selMonth) return;
+            let fTot = 0, mTot = 0;
             getData().forEach(e => { if (e && e.type === 'crop' && e.date && e.date.startsWith(selMonth)) fTot += Math.round((Number(e.total) || 0) / 5) * 5; });
             getMerchantDB().forEach(e => { if (e && (!e.type || e.type === 'bill') && e.date && e.date.startsWith(selMonth)) mTot += Math.round((Number(e.total) || 0) / 5) * 5; });
-            document.getElementById("modalMonthFarmerTotal").innerText = `₹ ${(Math.round(fTot / 5) * 5).toLocaleString('en-IN')}`; document.getElementById("modalMonthMerchantTotal").innerText = `₹ ${(Math.round(mTot / 5) * 5).toLocaleString('en-IN')}`;
+            let fEl = document.getElementById("modalMonthFarmerTotal");
+            let mEl = document.getElementById("modalMonthMerchantTotal");
+            if (fEl) fEl.innerText = `₹ ${(Math.round(fTot / 5) * 5).toLocaleString('en-IN')}`;
+            if (mEl) mEl.innerText = `₹ ${(Math.round(mTot / 5) * 5).toLocaleString('en-IN')}`;
+        }
+
+        let currentGlobalRecentFilter = 'all';
+
+        function openGlobalRecentModal() {
+            currentGlobalRecentFilter = 'all';
+            let searchEl = document.getElementById('globalRecentSearch');
+            if (searchEl) searchEl.value = '';
+            setGlobalRecentFilter('all', false);
+            openModal('globalRecentModal');
+            renderGlobalRecentEntries();
+        }
+
+        function setGlobalRecentFilter(filterKey, shouldRender = true) {
+            currentGlobalRecentFilter = filterKey || 'all';
+            document.querySelectorAll('.global-recent-tab').forEach(btn => {
+                let isAct = btn.getAttribute('data-filter') === currentGlobalRecentFilter;
+                btn.style.background = isAct ? '#0284c7' : '#f1f5f9';
+                btn.style.color = isAct ? '#fff' : '#334155';
+            });
+            if (shouldRender) renderGlobalRecentEntries();
+        }
+
+        function collectAllRecentEntries() {
+            let items = [];
+            // 1. Farmers (crop, advance, bhade, payment)
+            (getData() || []).forEach(e => {
+                if (!e || !e.id || e.type === 'no_crop') return;
+                if (e.type === 'crop') {
+                    items.push({
+                        id: Number(e.id) || 0, date: e.date || '', name: e.name || '',
+                        cat: 'crop', badge: '🌿 शेतकरी', color: '#059669', bg: '#ecfdf5',
+                        detail: `${e.weight || 0} kg × ₹${e.rate || 0}`,
+                        amt: Number(e.total) || 0,
+                        editFn: `editEntry(${e.id})`, delFn: `delEntry(${e.id})`
+                    });
+                } else if (e.type === 'advance') {
+                    let isGive = (Number(e.amount) || 0) >= 0;
+                    items.push({
+                        id: Number(e.id) || 0, date: e.date || '', name: e.name || '',
+                        cat: 'other', badge: isGive ? '💰 उचल दिली' : '💸 उचल जमा',
+                        color: isGive ? '#ea580c' : '#16a34a', bg: isGive ? '#fff7ed' : '#ecfdf5',
+                        detail: isGive ? 'शेतकरी उचल' : 'उचल परत जमा',
+                        amt: Math.abs(Number(e.amount) || 0),
+                        editFn: `editEntry(${e.id})`, delFn: `delEntry(${e.id})`
+                    });
+                } else if (e.type === 'bhade') {
+                    items.push({
+                        id: Number(e.id) || 0, date: e.date || '', name: e.name || '',
+                        cat: 'other', badge: '🚚 भाडे', color: '#db2777', bg: '#fdf2f8',
+                        detail: 'गाडी भाडे कट',
+                        amt: Math.abs(Number(e.amount) || 0),
+                        editFn: `editEntry(${e.id})`, delFn: `delEntry(${e.id})`
+                    });
+                } else if (e.type === 'payment') {
+                    items.push({
+                        id: Number(e.id) || 0, date: e.date || '', name: e.name || '',
+                        cat: 'crop', badge: '✅ शेतकरी जमा', color: '#15803d', bg: '#dcfce7',
+                        detail: 'बिल जमा',
+                        amt: Math.abs(Number(e.amount) || 0),
+                        editFn: `editEntry(${e.id})`, delFn: `delEntry(${e.id})`
+                    });
+                }
+            });
+
+            // 2. Merchants (bill & payment)
+            (getMerchantDB() || []).forEach(e => {
+                if (!e || !e.id) return;
+                if (e.type === 'payment') {
+                    items.push({
+                        id: Number(e.id) || 0, date: e.date || '', name: e.name || '',
+                        cat: 'trader', badge: '💸 व्यापारी जमा', color: '#7c3aed', bg: '#f5f3ff',
+                        detail: e.hint ? `जमा (${e.hint})` : 'व्यापारी जमा',
+                        amt: Math.abs(Number(e.amount) || 0),
+                        editFn: `openEditMerEntryModal(${e.id})`, delFn: `delMerEntry(${e.id})`
+                    });
+                } else {
+                    items.push({
+                        id: Number(e.id) || 0, date: e.date || '', name: e.name || '',
+                        cat: 'trader', badge: '🏢 व्यापारी', color: '#c2410c', bg: '#fff7ed',
+                        detail: `${e.merType || 'नि'} | ${e.weight || 0} kg × ₹${e.rate || 0}`,
+                        amt: Number(e.total) || 0,
+                        editFn: `openEditMerEntryModal(${e.id})`, delFn: `delMerEntry(${e.id})`
+                    });
+                }
+            });
+
+            // 3. Other Flowers (इतर फुले)
+            (getOtherFDB() || []).forEach(e => {
+                if (!e || !e.id) return;
+                items.push({
+                    id: Number(e.id) || 0, date: e.date || '', name: e.name || '',
+                    cat: 'otherF', badge: '🌸 इतर फुले', color: '#be185d', bg: '#fdf2f8',
+                    detail: `${e.type || 'पि'} | ${e.wt || 0} kg × ₹${e.rate || 0}`,
+                    amt: Number(e.finalAmt || e.total) || 0,
+                    editFn: `openOtherFEditModal(${e.id})`, delFn: `delOtherFEntry(${e.id}, '${escAttrArg(e.name)}')`
+                });
+            });
+
+            // 4. Bags / Poti
+            (getBagDB() || []).forEach(e => {
+                if (!e || !e.id) return;
+                if (e.type === 'payment') {
+                    items.push({
+                        id: Number(e.id) || 0, date: e.date || '', name: e.name || '',
+                        cat: 'other', badge: '🛍️ पोती जमा', color: '#0f766e', bg: '#f0fdfa',
+                        detail: 'बॅग/पोती जमा',
+                        amt: Math.abs(Number(e.amount) || 0),
+                        editFn: `editBagEntry(${e.id})`, delFn: `delBagEntry(${e.id})`
+                    });
+                } else {
+                    let tLabel = e.type === 'Poti' ? 'पोती' : 'बॅग';
+                    items.push({
+                        id: Number(e.id) || 0, date: e.date || '', name: e.name || '',
+                        cat: 'other', badge: '🎒 बॅग/पोती', color: '#9d174d', bg: '#fce7f3',
+                        detail: `${e.qty || 0} ${tLabel} × ₹${e.rate || 0}`,
+                        amt: Number(e.total) || 0,
+                        editFn: `editBagEntry(${e.id})`, delFn: `delBagEntry(${e.id})`
+                    });
+                }
+            });
+
+            items.sort((a, b) => b.id - a.id);
+            return items;
+        }
+
+        function renderGlobalRecentEntries() {
+            let box = document.getElementById('globalRecentListBody');
+            if (!box) return;
+            let qRaw = (val('globalRecentSearch') || '').toLowerCase().trim();
+            let qFuzzy = typeof getFuzzy === 'function' ? getFuzzy(qRaw) : qRaw;
+            let all = collectAllRecentEntries();
+
+            let filtered = all.filter(it => {
+                if (currentGlobalRecentFilter !== 'all' && it.cat !== currentGlobalRecentFilter) return false;
+                if (!qRaw) return true;
+                let nmLow = it.name.toLowerCase();
+                let dStr = formatDate(it.date).toLowerCase();
+                let nmFuzzy = typeof getFuzzy === 'function' ? getFuzzy(nmLow) : nmLow;
+                return nmLow.includes(qRaw) || dStr.includes(qRaw) || it.date.includes(qRaw) || (qFuzzy && nmFuzzy.includes(qFuzzy)) || it.badge.toLowerCase().includes(qRaw);
+            });
+
+            if (filtered.length === 0) {
+                box.innerHTML = `<div style="text-align:center; padding:25px; color:#94a3b8; font-weight:600;">कोणतीही अलीकडील नोंद सापडली नाही.</div>`;
+                return;
+            }
+
+            let isAdmin = (currentUserRole === 'admin');
+            let html = '';
+            filtered.slice(0, 60).forEach((it, idx) => {
+                let enteredAt = (it.id > 1500000000000 && typeof formatDeviceTime === 'function') ? formatDeviceTime(it.id) : '';
+                let latestTag = (idx === 0 && currentGlobalRecentFilter === 'all' && !qRaw)
+                    ? `<span style="background:#dbeafe; color:#1d4ed8; font-size:10px; font-weight:800; padding:1px 6px; border-radius:6px; margin-left:4px;">शेवटची</span>`
+                    : '';
+                let actionBtns = isAdmin
+                    ? `<div style="display:flex; gap:4px;">
+                        <button type="button" class="small-btn btn-edit" style="padding:3px 7px; font-size:11px;" onclick="${it.editFn}">✏️</button>
+                        <button type="button" class="small-btn btn-del" style="padding:3px 7px; font-size:11px;" onclick="${it.delFn}">🗑️</button>
+                       </div>`
+                    : '';
+                html += `<div style="background:#fff; border:1.5px solid ${idx === 0 && !qRaw ? '#7dd3fc' : '#e2e8f0'}; border-radius:12px; padding:9px 11px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <div style="flex:1; min-width:0;">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:3px;">
+                            <span style="background:${it.bg}; color:${it.color}; font-size:10.5px; font-weight:800; padding:2px 7px; border-radius:6px;">${it.badge}</span>
+                            <span style="font-size:11.5px; font-weight:700; color:#475569;">📅 ${formatDate(it.date)}</span>
+                            ${enteredAt ? `<span style="font-size:10.5px; color:#94a3b8;">(🕒 ${enteredAt})</span>` : ''}
+                        </div>
+                        <div style="font-size:14px; font-weight:800; color:#1e293b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(it.name)}${latestTag}</div>
+                        <div style="font-size:12px; font-weight:600; color:#64748b; margin-top:2px;">${escHtml(it.detail)}</div>
+                    </div>
+                    <div style="text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:5px;">
+                        <span style="font-size:15px; font-weight:900; color:${it.color}; white-space:nowrap;">₹ ${it.amt.toLocaleString('en-IN')}</span>
+                        ${actionBtns}
+                    </div>
+                </div>`;
+            });
+            box.innerHTML = html;
         }
 
         function updateDashboard() {
@@ -5450,6 +5662,8 @@
             updateWeightReminder();
             if (typeof updateOtherFBadge === 'function') updateOtherFBadge();
             if (document.getElementById("cropPredictionModal") && document.getElementById("cropPredictionModal").classList.contains("show")) renderCropPredictionModal();
+            if (typeof generateMonthlyReport === 'function' && document.getElementById("todaySummaryModal") && document.getElementById("todaySummaryModal").classList.contains("show")) generateMonthlyReport();
+            if (typeof renderGlobalRecentEntries === 'function' && document.getElementById("globalRecentModal") && document.getElementById("globalRecentModal").classList.contains("show")) renderGlobalRecentEntries();
         }
 
         // 🌟 WEIGHT PENDING REMINDER LOGIC 🌟
