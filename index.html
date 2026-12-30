@@ -6534,19 +6534,54 @@
             if (dl2) dl2.innerHTML = h;
         }
 
+        function resolveBestListName(query, nameList, isFarmerList) {
+            let raw = String(query || '').split(' | ')[0].trim();
+            if (!raw || !Array.isArray(nameList) || nameList.length === 0) return raw;
+            let v = raw.toLowerCase();
+
+            // 1. Exact match first (prevents e.g. "balu" turning into "balu kumbhar")
+            if (nameList.includes(raw)) return raw;
+            let exactCI = nameList.find(n => n && n.trim().toLowerCase() === v);
+            if (exactCI) return exactCI;
+
+            // 2. Numeric prefix match for numbered farmers (e.g. "2" -> "2. पोपट")
+            if (isFarmerList && !isNaN(v)) {
+                let numMatch = nameList.find(n => n && (n.startsWith(v + ".") || n.startsWith(v + " ")));
+                if (numMatch) return numMatch;
+            }
+
+            // 3. Exact base name or exact transliteration match before partial includes
+            let baseExact = nameList.find(n => {
+                if (!n) return false;
+                let b = isFarmerList ? getFarmerBaseName(n) : n.trim().toLowerCase();
+                return b === v || marathiToEnglish(n).toLowerCase().trim() === v || marathiToEnglish(b).toLowerCase().trim() === v;
+            });
+            if (baseExact) return baseExact;
+
+            // 4. Starts-with match, then substring fallback
+            let starts = nameList.find(n => {
+                if (!n) return false;
+                let nl = n.trim().toLowerCase();
+                let eng = marathiToEnglish(n).toLowerCase().trim();
+                let bEng = isFarmerList ? marathiToEnglish(getFarmerBaseName(n)).toLowerCase().trim() : eng;
+                return nl.startsWith(v + " ") || eng.startsWith(v) || bEng.startsWith(v);
+            });
+            if (starts) return starts;
+
+            if (/[a-z]/i.test(v)) {
+                let sub = nameList.find(n => n && (n.toLowerCase().includes(v) || marathiToEnglish(n).toLowerCase().includes(v)));
+                if (sub) return sub;
+            }
+            return raw;
+        }
+
         function autoSelectFarmerName() {
             let inputEl = document.getElementById("farmerName");
-            let v = inputEl.value.toLowerCase().trim();
+            if (!inputEl) return;
+            let v = inputEl.value.trim();
             if (!v || v.includes(' | ')) return;
-
-            let fList = getMergedFarmers();
-            if (!isNaN(v)) {
-                let f = fList.find(n => n.startsWith(v + "."));
-                if (f) inputEl.value = f;
-            } else if (/[a-z]/i.test(v)) {
-                let matched = fList.find(n => marathiToEnglish(n).toLowerCase().includes(v));
-                if (matched) inputEl.value = matched;
-            }
+            let matched = resolveBestListName(v, getMergedFarmers(), true);
+            if (matched) inputEl.value = matched;
         }
 
         // 🌟 IPHONE AUTO-CLEANER: हे फंक्शन निवडलेल्या नावामधून इंग्लिश भाग आपोआप कट करते 🌟
@@ -7180,32 +7215,15 @@
             if (!n) return;
             if (n.includes(' | ')) n = n.split(' | ')[0].trim();
             if (type === 'FARMER') {
-                let fList = getMergedFarmers(true);
-                if (!fList.includes(n)) {
-                    let matched = fList.find(f => f.startsWith(n + ".") || f.startsWith(n + " ") || marathiToEnglish(f).toLowerCase().includes(n.toLowerCase()));
-                    if (matched) {
-                        n = matched;
-                        document.getElementById("searchName").value = n;
-                    }
-                }
+                n = resolveBestListName(n, getMergedFarmers(true), true);
+                document.getElementById("searchName").value = n;
             } else if (type === 'MERCHANT') {
-                let mList = getMergedMerchants();
-                if (!mList.includes(n)) {
-                    let matched = mList.find(m => marathiToEnglish(m).toLowerCase().includes(n.toLowerCase()));
-                    if (matched) {
-                        n = matched;
-                        document.getElementById("searchName").value = n;
-                    }
-                }
+                n = resolveBestListName(n, getMergedMerchants(), false);
+                document.getElementById("searchName").value = n;
             } else if (type === 'OTHER_FARMER') {
                 let oList = [...new Set(getOtherFDB().map(e => e.name))];
-                if (!oList.includes(n)) {
-                    let matched = oList.find(o => o.startsWith(n + ".") || o.startsWith(n + " ") || marathiToEnglish(o).toLowerCase().includes(n.toLowerCase()));
-                    if (matched) {
-                        n = matched;
-                        document.getElementById("searchName").value = n;
-                    }
-                }
+                n = resolveBestListName(n, oList, true);
+                document.getElementById("searchName").value = n;
             }
             let mode = document.querySelector('input[name="billDateMode"]:checked').value; let startFilter = "", endFilter = "", displayDate = "", openingBalDateFilter = "";
 
